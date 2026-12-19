@@ -1,3 +1,4 @@
+import { localSidebar } from "../../../registry/local-sidebar.ts";
 import { readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -80,7 +81,16 @@ export function odDevShell({
         return {
           diagnostics,
           products: product ? [{ manifest, entryUrl: entry, manifestPath: displayPath }] : [],
-          gateway: createDevGatewayMiddleware({ ...gatewayOptions, ...(product && { product }) }),
+          gateway: createDevGatewayMiddleware({
+            ...gatewayOptions,
+            ...(product && { product }),
+            ...(product === "design" &&
+            "localDesign" in gatewayOptions &&
+            gatewayOptions.localDesign &&
+            gatewayOptions.sidebar === undefined
+              ? { sidebar: localSidebar }
+              : {}),
+          }),
         };
       }
 

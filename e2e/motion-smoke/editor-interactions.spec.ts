@@ -585,40 +585,85 @@ test("shows the asset landing marker and drops a composition into the preview", 
 
 const shellTest = legacy ? test.skip : test;
 
+async function checkPendingSave(editor: Locator, page: Page, settings: () => Promise<void>) {
+  const release = Promise.withResolvers<void>();
+  await page.route(edits, async (route) => {
+    await release.promise;
+    await route.fallback();
+  });
+  try {
+    await timelineClip(editor, "clip").click();
+    await Promise.all([
+      page.waitForRequest((request) => edits(new URL(request.url())), { timeout: saveTimeout }),
+      page.keyboard.press("Delete"),
+    ]);
+    await expect(editor.getByRole("status", { name: "Saving…" })).toBeVisible();
+    await settings();
+
+    const guard = page.getByRole("dialog", { name: "Leave this page?" });
+    await expect(guard).toBeVisible({ timeout: 15_000 });
+    await expectPath(page).toBe(editorPath);
+    await guard.getByRole("button", { name: "Stay", exact: true }).click();
+    await expect(guard).toBeHidden();
+    await expect(editor).toBeVisible();
+    await expectPath(page).toBe(editorPath);
+
+    await settings();
+    await editAndWait(page, async () => release.resolve());
+    await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
+    await expect(editor).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+}
+
 shellTest(
   "stays in the editor on a pending save and leaves for Settings after it saves",
-  async ({ editor, page }) => {
-    const release = Promise.withResolvers<void>();
-    await page.route(edits, async (route) => {
-      await release.promise;
-      await route.fallback();
-    });
-    try {
-      await timelineClip(editor, "clip").click();
-      await Promise.all([
-        page.waitForRequest((request) => edits(new URL(request.url())), { timeout: saveTimeout }),
-        page.keyboard.press("Delete"),
-      ]);
-      await expect(editor.getByRole("status", { name: "Saving…" })).toBeVisible();
-      await openHeaderSettings(page);
-
-      const guard = page.getByRole("dialog", { name: "Leave this page?" });
-      await expect(guard).toBeVisible({ timeout: 15_000 });
-      await expectPath(page).toBe(editorPath);
-      await guard.getByRole("button", { name: "Stay", exact: true }).click();
-      await expect(guard).toBeHidden();
-      await expect(editor).toBeVisible();
-      await expectPath(page).toBe(editorPath);
-
-      await openHeaderSettings(page);
-      await editAndWait(page, async () => release.resolve());
-      await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
-      await expect(editor).toHaveCount(0);
-    } finally {
-      release.resolve();
-    }
-  },
+  async ({ editor, page }) => checkPendingSave(editor, page, () => openHeaderSettings(page)),
 );
+
+test.describe("Motion sidebar", () => {
+  test.skip(
+    Boolean(motionSmoke.baseURL) || motionSmoke.compatibility,
+    "Local current composition only",
+  );
+  test.beforeEach(async ({ page }) => {
+    await page.route("**" + editorPath, async (route) => {
+      const response = await route.fetch();
+      const sidebar = {
+        frames: ["motion"],
+        items: { motionStudio: "/motion", library: "/motion/assets", designStudio: "/design" },
+      };
+      const body = (await response.text()).replace(
+        'id="od-public-registry">{',
+        'id="od-public-registry">{"sidebar":' + JSON.stringify(sidebar) + ",",
+      );
+      await route.fulfill({ response, body });
+    });
+  });
+  test("highlights Motion and follows a product route", async ({ editor, page }) => {
+    const side = page.locator(".od-side");
+    await expect(side.getByRole("link", { name: "Motion Studio" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(side.getByText("Design Studio")).toHaveCount(0);
+    await expect(editor.getByTestId("header-export")).toBeVisible();
+    await side.getByRole("link", { name: "Library" }).click();
+    await expectPath(page).toBe("/motion/assets");
+    await expect(side.getByRole("link", { name: "Library" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+  test("respects the editor leave guard before opening Settings", async ({ editor, page }) => {
+    const side = page.locator(".od-side");
+    await checkPendingSave(editor, page, async () => {
+      await side.getByRole("button", { name: "Account menu" }).click();
+      await side.getByRole("link", { name: "Settings", exact: true }).click();
+    });
+  });
+});
 
 shellTest(
   "resumes the same in-progress server export after returning from Settings",
