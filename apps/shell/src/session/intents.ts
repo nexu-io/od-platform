@@ -115,7 +115,10 @@ export function pendingIntents(storage: Storage, studio = false) {
     }
     const pending = read(current);
     remember(owner, pending === undefined);
-    if (pending !== undefined && owner.accountId !== null) restore(pending);
+    if (pending !== undefined && owner.accountId !== null) {
+      restore(pending);
+      if (!pending) home?.receive(account);
+    }
   }
 
   function clear() {

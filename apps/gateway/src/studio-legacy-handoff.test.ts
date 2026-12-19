@@ -631,3 +631,51 @@ it("narrows the hand-off state cookie and keeps it off every other route", async
   });
   expect(send.mock.lastCall![0].headers.get("cookie")).toBe("om_session=g");
 });
+
+it("isolates draft navigation from login, forged origins, frames and ordinary service requests", async () => {
+  enable();
+  const send = vi.fn<(request: Request) => Promise<Response>>();
+  using fixture = await productionFixture(flags, siteOptions(send));
+  const start = studioGame.services.auth + "/draft-carry/start";
+  const complete = studioGame.services.auth + "/draft-carry/complete";
+  const initial = { ...headers(start), ...navigation, "sec-fetch-site": "same-origin" };
+  const reply = await fixture.read(start, initial);
+  expect(reply.status).toBe(200);
+  expect(reply.headers["cache-control"]).toContain("no-store");
+  expect(reply.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(reply.headers["set-cookie"]).toBeUndefined();
+  expect((await fixture.read(start, { ...initial, "sec-fetch-site": "cross-site" })).status).toBe(
+    403,
+  );
+  const form = { ...navigation, "content-type": "application/x-www-form-urlencoded" };
+  for (const [path, expected, extra] of [
+    ["/auth/draft-carry", studioOrigin, {}],
+    [complete, productionOrigin, headers(complete)],
+  ] as const) {
+    for (const origin of ["null", "https://example.org", expected + ".example.org"]) {
+      expect((await fixture.read(path, { ...form, ...extra, origin }, "POST")).status).toBe(403);
+    }
+    expect(
+      (
+        await fixture.read(
+          path,
+          { ...form, ...extra, origin: expected, "sec-fetch-dest": "iframe" },
+          "POST",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await fixture.read(path, { ...form, ...extra, origin: expected }, "GET")).status).toBe(
+      403,
+    );
+  }
+  expect(
+    (
+      await fixture.read(
+        complete,
+        { ...headers(complete), ...form, origin: productionOrigin },
+        "POST",
+      )
+    ).status,
+  ).toBe(413);
+  expect(send).not.toHaveBeenCalled();
+});

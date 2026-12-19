@@ -1,0 +1,10 @@
+{
+  "scopeKey": "om:swr:v1:private-scope",
+  "guestKey": "om:sa-guest-send-draft",
+  "pendingKey": "openmotion.auth.pending-draft.v1",
+  "studioKey": "openmotion.studio.drafts.v1",
+  "homeKey": "motion.home.draft.v1",
+  "hadSessionKey": "openmotion.auth.had-session.v1",
+  "libraryKey": "openmotion.studio.products.v1",
+  "productsKey": "om.studio.products.handoff.v1"
+}

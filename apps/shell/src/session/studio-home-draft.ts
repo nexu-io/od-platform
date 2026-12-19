@@ -1,6 +1,8 @@
+import { isPlainObject, type SessionAccount } from "@opendesignai/contracts";
 import type { ShellStorage } from "../storage/preference.ts";
 
 export const homeDraftKey = "auth.home-draft";
+const carryKey = "auth.studio-home-carry";
 const ownerKey = "auth.home-draft-owner";
 const archive = (id: string) => homeDraftKey + "." + id;
 
@@ -8,12 +10,21 @@ export function studioHomeDraft(storage: ShellStorage) {
   const held = new Map<string, string>();
 
   function save(id: string, value: string) {
+    const key = archive(id);
     try {
-      storage.set(archive(id), value);
-      held.delete(id);
+      storage.set(key, value);
     } catch {
-      held.set(id, value);
+      try {
+        storage.set(key, value, "session");
+        storage.remove(key);
+        held.delete(id);
+      } catch {
+        held.set(id, value);
+      }
+      return;
     }
+    held.delete(id);
+    storage.remove(key, "session");
   }
 
   function restore(id: string, snapshot: string) {
@@ -46,6 +57,7 @@ export function studioHomeDraft(storage: ShellStorage) {
       else {
         held.delete(previous);
         storage.remove(archive(previous));
+        storage.remove(archive(previous), "session");
       }
     } else {
       if (current) isolate(current);
@@ -63,8 +75,33 @@ export function studioHomeDraft(storage: ShellStorage) {
     const saved = held.get(id) ?? storage.get(archive(id)) ?? storage.get(archive(id), "session");
     if (saved) {
       restore(id, saved);
-      storage.remove(archive(id), "session");
     }
   }
-  return { restore, reconcile };
+  function receive(account: SessionAccount) {
+    if (account.state !== "signed-in" || !account.user?.id || !account.workspace?.id) return;
+    const id = account.user.id;
+    const raw = storage.get(carryKey, "session");
+    if (!raw) return;
+    const value: unknown = JSON.parse(raw);
+    if (
+      !isPlainObject(value) ||
+      !isPlainObject(value.owner) ||
+      value.owner.id !== id ||
+      value.owner.scope !== id + ":" + account.workspace.id ||
+      typeof value.home !== "string" ||
+      !value.home ||
+      typeof value.time !== "number" ||
+      value.time > Date.now() ||
+      Date.now() - value.time >= 1800000 ||
+      storage.get(homeDraftKey) ||
+      storage.get(ownerKey) ||
+      storage.get(archive(id)) ||
+      held.has(id)
+    )
+      return;
+    restore(id, value.home);
+    if (storage.get(ownerKey) === id && storage.get(homeDraftKey) === value.home)
+      storage.remove(carryKey, "session");
+  }
+  return { restore, reconcile, receive };
 }

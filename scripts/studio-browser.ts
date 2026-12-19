@@ -1,3 +1,4 @@
+import { productionOrigin } from "../registry/production-site.ts";
 import { studioMotion } from "../registry/studio.ts";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -84,6 +85,11 @@ if (!site?.studio) throw new Error("Expected a local studio fixture");
 const dispatch = productionRequestListener(mounted, site);
 const server = createServer((req, res) => {
   if (req.url === "/healthz") return res.end("ok");
+  if (req.url === "/auth/draft-carry") {
+    req.headers.host = new URL(productionOrigin).host;
+    req.headers["x-forwarded-for"] = "192.0.2.5";
+    return dispatch(req, res);
+  }
   req.headers.host = site.studio!.host;
   req.headers["x-original-uri"] = req.url;
   req.headers["x-forwarded-for"] = "192.0.2.5";

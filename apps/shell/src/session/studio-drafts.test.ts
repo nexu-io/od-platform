@@ -149,3 +149,58 @@ it.each([storageKey("shell", home), legacy, storageKey("shell", home + "-owner")
     expect(local.getItem(legacy)).toBe("important");
   },
 );
+
+it("keeps an oversized edit through a quota error, a reload and a second login", () => {
+  const local = memoryStore();
+  const session = memoryStore();
+  tab(local).restore("alice", "older");
+  const edit = "稿".repeat(90_000);
+  local.setItem(legacy, edit);
+  const set = local.setItem;
+  const block = vi.spyOn(local, "setItem").mockImplementation((key, value) => {
+    if (key === storageKey("shell", home + ".alice")) throw new Error("quota");
+    set(key, value);
+  });
+  const store = persistence(local, session);
+  pendingIntents(store, true).setAccount({ state: "signed-in", user: { id: "bob" } });
+  expect(local.getItem(legacy)).toBeNull();
+  expect(store.get(home + ".alice", "session") === edit).toBe(true);
+  block.mockRestore();
+  pendingIntents(persistence(local, session), true).setAccount({
+    state: "signed-in",
+    user: { id: "alice" },
+  });
+  expect(local.getItem(legacy) === edit).toBe(true);
+  expect(store.get(home + ".alice", "session")).toBeNull();
+});
+
+it("requires the verified workspace and an empty editor before consuming a carried draft", () => {
+  const store = persistence();
+  const key = "auth.studio-home-carry";
+  const raw = JSON.stringify({
+    owner: { id: "alice", scope: "alice:w" },
+    home: "original",
+    time: Date.now(),
+  });
+  store.set(key, raw, "session");
+  const login = (id: string, workspace: string) =>
+    pendingIntents(store, true).setAccount(
+      {
+        state: "signed-in",
+        user: { id },
+        workspace: { id: workspace, name: "team", role: "owner" },
+      },
+      intentGeneration(store)?.id,
+    );
+  login("bob", "w");
+  login("alice", "other");
+  expect(store.get(home)).toBeNull();
+  expect(store.get(key, "session")).toBe(raw);
+  login("alice", "w");
+  expect(store.get(home)).toBe("original");
+  expect(store.get(key, "session")).toBeNull();
+  store.set(key, raw.replace("original", "later"), "session");
+  login("alice", "w");
+  expect(store.get(home)).toBe("original");
+  expect(store.get(key, "session")).toContain("later");
+});

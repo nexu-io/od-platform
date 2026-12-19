@@ -1,8 +1,10 @@
+import { productionOrigin } from "../../registry/production-site.ts";
+import draftKeys from "../../registry/studio-draft-keys.json" with { type: "json" };
 import { expect, test, type Route } from "@playwright/test";
 import { studioTasks } from "../../registry/studio-sidebar.ts";
 import { studioOrigin, studioGame, studioMotion } from "../../registry/studio.ts";
 
-import { storeValues } from "./helpers.ts";
+import { storeValues, storedValues } from "./helpers.ts";
 import { studioAddress } from "../env.ts";
 
 test.use({ baseURL: studioAddress, serviceWorkers: "block" });
@@ -395,3 +397,184 @@ test("guests open Studio Motion and sign in only when they open the editor", asy
   expect(logins[1]!.searchParams.has("prompt")).toBe(false);
   expect(logins[1]!.searchParams.get("returnTo")).toBe(studioMotion.mountBase + "/editor");
 });
+
+const legacyHost = "https://legacy.studio.invalid";
+const mergedHost = "https://merged.studio.invalid";
+
+for (const scenario of [
+  "guest",
+  "matched",
+  "changed",
+  "attachment",
+  "tampered",
+  "oversize",
+  "legacy only",
+  "opted out",
+  "products over limit",
+  "newer draft",
+]) {
+  test("draft carry in one tab: " + scenario, async ({ page, baseURL }, info) => {
+    const scoped = [
+      "matched",
+      "changed",
+      "legacy only",
+      "opted out",
+      "products over limit",
+    ].includes(scenario);
+    let recovered = false;
+    const handoff = studioGame.services.auth + "/legacy-handoff/start";
+    const start = studioGame.services.auth + "/draft-carry/start";
+    const complete = studioGame.services.auth + "/draft-carry/complete";
+    const requests: string[] = [];
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (![legacyHost, mergedHost].includes(url.origin)) return route.abort();
+      const path = url.pathname;
+      requests.push(path);
+      if (path === "/" || path === "/studio/")
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<a href="' + start + '">Recover</a>',
+        });
+      if (path === handoff) {
+        expect(scenario).toBe("legacy only");
+        expect(url.searchParams.get("returnTo")).toBe("/studio/draft-recovery");
+        expect(recovered).toBe(false);
+        recovered = true;
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<script>location.replace("/studio/draft-recovery#og_carry=ignored")</script>',
+        });
+      }
+      if (path === "/auth/me" || path === studioGame.services.auth + "/me") {
+        if (
+          url.origin === mergedHost &&
+          !recovered &&
+          ["legacy only", "opted out"].includes(scenario)
+        )
+          return route.fulfill({ status: 401 });
+        const id = scenario === "changed" && url.origin === mergedHost ? "bob" : "alice";
+        return route.fulfill({
+          json: {
+            authenticated: true,
+            authMode: "oidc",
+            authMethod: "session_cookie",
+            user: { id, appUserId: id },
+            activeWorkspaceId: "ws",
+          },
+        });
+      }
+      expect(request.isNavigationRequest()).toBe(true);
+      const original = await request.allHeaders();
+      const headers = {
+        ...original,
+        ...(original.origin && {
+          origin: original.origin
+            .replace(legacyHost, productionOrigin)
+            .replace(mergedHost, studioOrigin),
+        }),
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "document",
+        "sec-fetch-site": path === start ? "same-origin" : "same-site",
+      };
+      let postData: string | undefined;
+      if (path === complete) {
+        const body = request.postData() ?? "";
+        expect(body).toMatch(/^box=[\w-]+$/u);
+        expect(body).not.toContain("original draft");
+        if (scenario === "tampered")
+          postData = body.slice(0, 8) + (body[8] === "A" ? "B" : "A") + body.slice(9);
+      }
+      const response = await route.fetch({
+        url: baseURL + path,
+        headers,
+        maxRedirects: 0,
+        ...(postData && { postData }),
+      });
+      expect(response.status(), path).toBe(200);
+      const rewrite = (value: string) =>
+        value.replaceAll(productionOrigin, legacyHost).replaceAll(studioOrigin, mergedHost);
+      const policy = response.headers()["content-security-policy"]!;
+      return route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-security-policy": rewrite(policy) },
+        body: rewrite(await response.text()),
+      });
+    });
+    await page.goto(legacyHost);
+    const length = scenario === "oversize" ? 3_200_000 : 70000;
+    const text = "original draft" + "x".repeat(length);
+    if (scoped) {
+      await storeValues(page, "local", {
+        [draftKeys.scopeKey]: "alice:ws",
+        [draftKeys.homeKey]: text,
+        [draftKeys.libraryKey]: JSON.stringify(
+          Array.from({ length: scenario === "products over limit" ? 501 : 10 }, (_, index) => ({
+            id: "p" + index,
+            name: "Demo",
+            images: [],
+            description: "large".repeat(150),
+          })),
+        ),
+      });
+    } else {
+      await storeValues(page, "session", {
+        [draftKeys.guestKey]: JSON.stringify({
+          text,
+          savedAt: Date.now(),
+          autoResume: true,
+          ...(scenario === "attachment" && { image: "blob:local-only" }),
+        }),
+      });
+    }
+    const marker = "od:studio:draft-key:v1";
+    const carried = "od.shell.v1.auth.studio-home-carry";
+    await page.goto(mergedHost);
+    if (scenario === "opted out")
+      await storeValues(page, "local", { om_od_silent_signin_opt_out: "1" });
+    if (scenario === "newer draft")
+      await storeValues(page, "session", { [draftKeys.guestKey]: "newer" });
+    await page.getByRole("link", { name: "Recover" }).click();
+    if (["matched", "guest", "legacy only"].includes(scenario)) {
+      await expect(page).toHaveURL(mergedHost + "/studio/");
+      const [guest, home, secret] = await storedValues(page, "session", [
+        draftKeys.guestKey,
+        carried,
+        marker,
+      ]);
+      expect(secret).toBeNull();
+      expect(JSON.parse((scoped ? home : guest) ?? "null")[scoped ? "home" : "text"] === text).toBe(
+        true,
+      );
+      if (scoped)
+        expect((await storedValues(page, "local", [draftKeys.productsKey]))[0]).toContain(
+          '"scope":"alice:ws"',
+        );
+      else expect(guest).not.toContain("autoResume");
+    } else {
+      const back = page.getByRole("link", { name: "Return to the original site" });
+      await expect(back).toBeVisible();
+      await expect(back).toHaveAttribute("href", legacyHost + "/");
+      if (scenario === "changed" || scenario === "tampered")
+        expect(await storedValues(page, "session", [marker, carried, draftKeys.guestKey])).toEqual([
+          null,
+          null,
+          null,
+        ]);
+      if (scenario === "attachment")
+        await page.screenshot({ path: info.outputPath("carry-fallback.png") });
+    }
+    expect(recovered).toBe(scenario === "legacy only");
+    if (scenario === "newer draft")
+      expect(await storedValues(page, "session", [draftKeys.guestKey])).toEqual(["newer"]);
+    if (scenario === "products over limit")
+      expect(await storedValues(page, "local", [draftKeys.productsKey])).toEqual([null]);
+    expect(requests).not.toContain("/auth/legacy-handoff");
+    await page.goto(legacyHost);
+    const [original] = await storedValues(page, scoped ? "local" : "session", [
+      scoped ? draftKeys.homeKey : draftKeys.guestKey,
+    ]);
+    expect(original?.includes(text)).toBe(true);
+  });
+}
