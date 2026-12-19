@@ -384,3 +384,22 @@ it("refuses every Game fixture marker when the registry opts into Game release d
       "Game appDelivery requires removal of the Game fixture settings",
     );
 });
+
+it("publishes only validated sidebar routes and options", () => {
+  const sidebar = { frames: ["design"], items: { designStudio: "/design" }, tasks: true };
+  const config = { products: [{ name: "design", serviceUrl: "https://design.internal" }], sidebar };
+  expect(validateRegistry(config)).toEqual([]);
+  const extended = { ...sidebar, privateValue: "omit" };
+  expect(publishRegistry({ ...config, sidebar: extended }).sidebar).toEqual(sidebar);
+  for (const items of [
+    { other: "/design" },
+    { designStudio: "//other" },
+    { designStudio: "/design/../outside" },
+    { designStudio: "/design?key=value" },
+    { designStudio: "/design/%2e%2e/outside" },
+  ]) {
+    expect(validateRegistry({ ...config, sidebar: { ...sidebar, items } })).toContainEqual(
+      expect.stringContaining("sidebar"),
+    );
+  }
+});

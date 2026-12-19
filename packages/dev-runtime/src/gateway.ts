@@ -9,6 +9,8 @@ import {
   motionApiPrefix,
 } from "../../../apps/gateway/src/app.ts";
 import { validateRegistry, type GatewayRegistry } from "../../../apps/gateway/src/registry.ts";
+import { localSidebar } from "../../../registry/local-sidebar.ts";
+import type { SidebarSettings } from "../../../registry/sidebar.ts";
 import { isShellLocale } from "../../../registry/shell-locales.ts";
 import { type createLocalDesignKey, localOrigin } from "./local-design.ts";
 
@@ -25,6 +27,7 @@ export interface DevGatewayOptions {
   sharedSessionCookies?: Readonly<Record<string, string>>;
   home?: string;
   defaultLocale?: string;
+  sidebar?: SidebarSettings | false;
 }
 
 export function createDevGatewayMiddleware({
@@ -36,6 +39,7 @@ export function createDevGatewayMiddleware({
   sharedSessionCookies,
   home,
   defaultLocale,
+  sidebar = product && localSidebar.frames.includes(product) ? localSidebar : false,
 }: DevGatewayOptions): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
   const name =
     product === undefined && (serviceUrl !== undefined || features !== undefined)
@@ -52,6 +56,7 @@ export function createDevGatewayMiddleware({
               ...(features !== undefined && { features }),
             },
           ],
+    ...(sidebar && { sidebar }),
     ...(services && { services }),
     ...(sharedSessionCookies && { sharedSessionCookies }),
     ...(home !== undefined && { home }),
