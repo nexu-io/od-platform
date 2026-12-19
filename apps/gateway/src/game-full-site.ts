@@ -1,9 +1,17 @@
-import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
+import {
+  siteMount,
+  passthroughOnly,
+  productionRoute,
+  type ProductionSite,
+} from "./production-route.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
   Agent as HttpAgent,
   request as httpRequest,
   ServerResponse,
+  STATUS_CODES,
+  maxHeaderSize,
+  type Server,
   type IncomingMessage,
   type OutgoingHttpHeaders,
 } from "node:http";
@@ -122,18 +130,37 @@ export function proxyHeader(key: string) {
   return key.startsWith("x-forwarded-") || proxyHeaders.has(key);
 }
 
-function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip: string) {
+function gameHeaders(
+  request: IncomingMessage,
+  origin: URL,
+  upgrade: boolean,
+  ip: string,
+  passthrough: boolean,
+) {
   const headers = endToEnd(request);
   for (const key of Object.keys(headers)) if (proxyHeader(key)) delete headers[key];
   headers.host = origin.host;
-  headers["x-forwarded-host"] = origin.host;
-  headers["x-forwarded-proto"] = "https";
-  headers["x-forwarded-port"] = origin.port || "443";
   headers["x-forwarded-for"] = ip;
-  headers["x-real-ip"] = ip;
+  headers["x-forwarded-proto"] = "https";
+  // Node counts the target and header fields together. Leave room for the rebuilt proxy fields.
+  const compact =
+    passthrough &&
+    request.rawHeaders.reduce((size, field) => size + field.length, request.url?.length ?? 0) >=
+      maxHeaderSize - 256;
+  if (!compact) {
+    headers["x-forwarded-host"] = origin.host;
+    headers["x-forwarded-port"] = origin.port || "443";
+    headers["x-real-ip"] = ip;
+  }
   const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
   if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
   else delete headers.cookie;
+  if (
+    passthrough &&
+    !upgrade &&
+    /(?:^|,)\s*text\/event-stream\s*(?:[,;]|$)/iu.test(request.headers.accept ?? "")
+  )
+    headers["accept-encoding"] = "identity";
   if (upgrade) {
     delete headers["content-length"];
     headers.connection = "Upgrade";
@@ -190,6 +217,68 @@ function tunnel(
   client.pipe(peer).pipe(client);
 }
 
+function parserErrors(server: Server) {
+  const active = new WeakMap<Duplex, number>();
+  server.prependListener("request", ({ socket }, response) => {
+    active.set(socket, (active.get(socket) ?? 0) + 1);
+    response.once("finish", () => active.set(socket, (active.get(socket) ?? 1) - 1));
+  });
+  server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
+    // Never splice a parser error into an in-flight response on a pipelined connection.
+    if (!socket.writable || active.get(socket) || error.code === "ECONNRESET") {
+      socket.destroy();
+      return;
+    }
+    const status =
+      error.code === "HPE_HEADER_OVERFLOW"
+        ? 431
+        : error.code === "ERR_HTTP_REQUEST_TIMEOUT"
+          ? 408
+          : error.code === "HPE_CHUNK_EXTENSIONS_OVERFLOW"
+            ? 413
+            : 400;
+    const reason = STATUS_CODES[status];
+    socket.end(
+      `HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n${reason}`,
+      () => socket.destroy(),
+    );
+  });
+}
+
+function pipeGameResponse(
+  incoming: IncomingMessage,
+  response: ServerResponse,
+  isolate: boolean,
+  passthrough: boolean,
+) {
+  const status = incoming.statusCode ?? 502;
+  const headers = endToEnd(incoming, isolate);
+  if (
+    passthrough &&
+    /^text\/event-stream(?:\s*;|$)/iu.test(incoming.headers["content-type"] ?? "")
+  ) {
+    headers["x-accel-buffering"] = "no";
+    const control = incoming.headers["cache-control"];
+    if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
+      headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
+  }
+  function stream() {
+    response.writeHead(status, headers);
+    response.flushHeaders();
+    incoming.pipe(response);
+  }
+  if (passthrough && (status === 431 || status === 414) && response.req.method !== "HEAD") {
+    incoming.once("readable", () => {
+      if (incoming.readableLength) return stream();
+      incoming.resume();
+      delete headers["content-length"];
+      delete headers["content-encoding"];
+      headers["content-type"] = "text/plain";
+      response.writeHead(status, headers).end(STATUS_CODES[status]);
+    });
+  } else stream();
+}
+
 export function productionListener(site: ProductionSite, draining: () => boolean) {
   const mount = siteMount(site);
   return gameFullSite({ upstream: new URL(mount.gameService), mount, production: site }, draining);
@@ -206,6 +295,7 @@ type Routing = Site | { upstream: URL; mount: Site["mount"]; production: Product
 export function gameFullSite(config: Routing, draining: () => boolean) {
   const { upstream, mount } = config;
   const production = "production" in config ? config.production : undefined;
+  const passthrough = !!production && passthroughOnly(production);
   const isolate = !!production || !!mount.testOverlay;
   function destinationFor(request: IncomingMessage, upgrade: boolean) {
     if (mount.testOverlay) {
@@ -247,7 +337,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     const options = {
       path: request.url,
       method: request.method,
-      headers: gameHeaders(request, origin, !!head, ip),
+      headers: gameHeaders(request, origin, !!head, ip, passthrough),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     };
     let reply: IncomingMessage | null = null;
@@ -369,9 +459,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       observation.headers();
       noteGameForward(response, reply, observation);
       response.sendDate = false;
-      response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, isolate));
-      response.flushHeaders();
-      incoming.pipe(response);
+      pipeGameResponse(incoming, response, isolate, passthrough);
     }
     if (head) {
       const disconnect = () => client.destroy();
@@ -395,10 +483,21 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     } else if (navigation) {
       request.resume();
       outbound.end();
-    } else request.pipe(outbound);
+    } else {
+      if (
+        passthrough &&
+        (request.headers["content-length"] || request.headers["transfer-encoding"])
+      )
+        outbound.flushHeaders();
+      request.pipe(outbound);
+    }
   }
 
   return {
+    attach(server: Server) {
+      server.on("upgrade", this.upgrade);
+      if (passthrough) parserErrors(server);
+    },
     handle(request: IncomingMessage, response: ServerResponse) {
       const destination = destinationFor(request, false);
       if (destination === "too-long") response.writeHead(414).end();

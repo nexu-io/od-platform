@@ -63,9 +63,10 @@ export function checkedRoute<T extends string>(
   target: string,
   bases: string[],
   classify: (path: string) => T,
+  limitPath = true,
 ) {
   const raw = target.split("?", 1)[0] ?? "";
-  if (Buffer.byteLength(raw) > 8192) return "too-long";
+  if (limitPath && Buffer.byteLength(raw) > 8192) return "too-long";
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
   const decoded = decodedPath(raw);
   if (decoded === undefined) return "invalid";
