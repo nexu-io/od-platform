@@ -427,3 +427,97 @@ Do not change the standalone Design callback. Leave this opt-in disabled
 until the gateway image, Access check, both graphs and frame bindings are
 reviewed. Disable Design and remove its signing and frame settings together
 to return to the two-product registry.
+
+### Fixed Design gateway build window
+
+This branch carries a one-time variant of the site merge Test workflow.
+Keep #356 open and ready with [the source approval](https://github.com/nexu-io/od-platform/pull/356#pullrequestreview-6420895625)
+intact. Squash just the reviewed workflow PR directly onto
+`56f2455798f01f40381ea32d720c972c00a319b1`. Verify the resulting tree against
+the reviewed PR and pin the squash SHA in `OD_DESIGN_TEST_GATEWAY_BUILDER_SHA`
+for the build window. Leave it unset outside that window. The platform owner
+controls this repository variable separately from the app builder pin.
+
+Dispatch `site-merge-gateway.yml` at `feat/design-gateway` with that branch
+name, the **parent** SHA above as `source` and `register_orbit=false`. Only
+the parent supplies the Docker context and pinned Motion package definition.
+The signer is the pinned workflow commit. The only published image tag is
+`test-only-feat-design-gateway-<source>`. Keep this workflow variant off main.
+
+The image uses `OD_TEST_REMOTE_HOST=1` with the pinned Motion tarball. Keep
+Motion bundled in the fixed Test registry. Before publication the isolated
+container must start, serve the shared modules and Motion entry, and pass the
+host fingerprint and asset inventory checks. The digest pull must preserve
+the descriptor SHA. Keep the signed `test-only.json`, `shell.tar` and five-line
+`image.txt` alongside the image digest. Pass `image.txt` to `finish-hosts` as
+`--image-receipt` with the independently observed serving shells and pod
+readbacks. The JSON receipt binds the same host, source and Motion fields.
+
+The archive job verifies all four subjects before assuming its dedicated
+role. It conditionally creates and reads back the hashed assets and completion
+manifest at `fixed-design-shell/test/<full-source-sha>/assets/` in the Test
+bucket. If only the archive job failed, rerun that job after fixing access.
+Keep the original publish attempt in the build ID.
+
+#### Verify and register the fixed Test build
+
+Use the reviewed workflow checkout, a current GitHub CLI with attestation
+support, GHCR read access and a private temporary directory. Download the
+receipt artifact into an empty directory. Supply the independently recorded
+builder squash, publish run and attempt, and image digest.
+
+```bash
+bash scripts/register-design-gateway.sh "$BUILDER" "$RUN.$ATTEMPT" "$DIGEST" "$SIGNED" --verify
+```
+
+This checks the approval, signatures, reconstructed receipts, successful
+publish attempt and archive readback step. Clear the temporary builder
+variable after verification. For approved registration only, run the same
+command with `--register` and pipe a single newline-terminated one-day Orbit
+token on stdin from its issuing process. Never put the token in arguments,
+logs or a repository. The script repeats verification and checks the token
+hash against Orbit for exactly `build`, environment `test` and application
+`app_3c25fc36b31149c5a31a993e0ab9ba64`. The issuer must revoke it immediately
+on success or failure and confirm revocation via `orbit tokens list`. Retain
+the release ID and verify the source, digest and
+`nexu-io/od-platform:<signed-run>.<signed-attempt>:test-only` in Orbit.
+No Orbit credential enters the branch workflow. Neither step deploys or writes pointers.
+
+#### Preserve shell assets on rollback
+
+The pinned gateway serves current files from `/app/shell/assets` first. For a
+missing hashed path it asks the shared archive for `assets/<filename>`. The
+fixed reader cannot read the dedicated prefix. Confirm prior shell asset
+availability on every serving replica before a rollout. Retain the signed
+artifact beyond the rollback window. Do not put extracted directories or
+manual copies on the serving path.
+
+The previous image pin comes from the successful fixed Test deployment
+`dep_beaaee0a579343efa26f6468cc8dc77e` of `rel_8549fb7dec7748848a1cc78e19473c8c`.
+Confirm that this exact digest is the approved rollback target. Stop for a
+new review if the target has changed. Use the reviewed checkout with built
+contracts, trusted Docker, GHCR read access and GitHub attestation access.
+Supply the independently recorded builder, run and digest from registration,
+the original signed downloads and a new path under a private directory.
+
+```bash
+PREVIOUS_DIGEST=sha256:22967222cb664ea20daaa0194ed789fddd482010408b569dba4cdfb80cd3d98d
+docker pull "ghcr.io/nexu-io/od-platform-gateway@$PREVIOUS_DIGEST"
+node scripts/check-design-shell.ts --rollback "$BUILDER" "$RUN.$ATTEMPT" "$DIGEST" \
+  "$SIGNED" "$PREVIOUS_DIGEST" "$NEW_DIRECTORY"
+```
+
+Preparation requires connectivity for verification. It verifies the four
+Design subjects and the previous gateway's main release attestation at
+`24b764c983782d86e88ee917c2e1c54438e94c27`. It unpacks the exact bytes
+matching the signed receipt, checks the local image and container identity,
+then copies the previous shell without starting the container. It preserves
+the previous document, host descriptor and startup files, adds only missing
+hashed assets and rejects byte collisions before publishing the directory.
+The one-directory inventory check used before image publication cannot
+produce a rollback directory.
+
+For an independently approved rollback, mount the successful output
+read-only as the previous gateway's shell on every replica and verify both
+asset sets before switching traffic. Without that preparation or another
+verified source for all hashes, stop the rollback.

@@ -1,3 +1,4 @@
+import { designReceiptFixture } from "../lib/design-gateway-fixture.ts";
 import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
 import session from "../../registry/game-session.json" with { type: "json" };
 import gameMount from "../../registry/game-mount.json" with { type: "json" };
@@ -1414,18 +1415,8 @@ it.each(designSites)(
     await host(first, "19.2.10");
     await host(second, "19.2.10");
     const image = "sha256:" + digest("new");
-    const receipt = join(root, "image.txt");
+    const receipt = designReceiptFixture(first, root, image);
     const readback = join(root, "pods.json");
-    writeFileSync(
-      receipt,
-      [
-        "Design gateway " + image,
-        "Platform " + source,
-        "Motion " + source,
-        "Host SHA-256 " + digest(readFileSync(join(first, metadata))),
-        "Host fingerprint " + fresh,
-      ].join("\n"),
-    );
     const finish = command(
       "finish-hosts",
       ...change,

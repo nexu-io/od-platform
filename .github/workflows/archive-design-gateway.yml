@@ -1,0 +1,75 @@
+name: Archive fixed Design Test shell
+
+on:
+  workflow_call:
+    inputs:
+      digest:
+        required: true
+        type: string
+      artifact:
+        required: true
+        type: string
+      build:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  archive:
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/feat/design-gateway' && github.sha == vars.OD_DESIGN_TEST_GATEWAY_BUILDER_SHA &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/feat/design-gateway'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+      pull-requests: read
+      id-token: write
+    env:
+      DIGEST: ${{ inputs.digest }}
+      SOURCE: ${{ github.event.inputs.source }}
+      BUILDER: ${{ vars.OD_DESIGN_TEST_GATEWAY_BUILDER_SHA }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/signed
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify the signed image, shell and receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          set -euo pipefail
+          source scripts/lib/design-gateway.sh
+          design_review
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          test "${BUILD%.*}" = "$GITHUB_RUN_ID"
+          mkdir "$RUNNER_TEMP/expected" "$RUNNER_TEMP/gateway"
+          verify_design_subjects "$DIGEST" "$BUILD" "$RUNNER_TEMP/signed" "$RUNNER_TEMP/expected"
+          tar -C "$RUNNER_TEMP/gateway" -xf "$RUNNER_TEMP/signed/shell.tar"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::186593931982:role/refly-test-od-fixed-design-shell-publisher
+          aws-region: us-east-1
+          role-session-name: fixed-design-${{ github.run_id }}
+      - name: Write and read back only the isolated shell archive
+        env:
+          OD_ASSET_ARCHIVE_BUCKET: refly-test-od-gateway-assets-186593931982
+          OD_ASSET_ARCHIVE_REGION: us-east-1
+        run: |
+          set -euo pipefail
+          node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST" --fixed-design
+          echo "Verified fixed-design-shell/test/$SOURCE/assets/.od-releases/$DIGEST/manifest.json" >> "$GITHUB_STEP_SUMMARY"
