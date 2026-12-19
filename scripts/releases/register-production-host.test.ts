@@ -1,9 +1,27 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { IncomingMessage } from "node:http";
+import { Socket } from "node:net";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { checkWorkflows } from "../check-workflow-permissions.ts";
 import { registerProductionHost } from "./register-production-host.ts";
+
+const reply = vi.hoisted(() => vi.fn<(method: string, url: string) => IncomingMessage>());
+vi.mock("node:https", () => ({
+  request: (
+    url: string,
+    options: { method: string },
+    receive: (response: IncomingMessage) => void,
+  ) => ({
+    on() {
+      return this;
+    },
+    end() {
+      receive(reply(options.method, url));
+    },
+  }),
+}));
 
 const gateway = "app_3c25fc36b31149c5a31a993e0ab9ba64";
 const cover = "app_134d01e0a32c4d94b14ee2371d3410e1";
@@ -111,8 +129,14 @@ function fixture(app = gateway) {
   const writes: unknown[] = [];
   const result = row(app);
   const args = [source, "42", "2", app, digest, digest, digest];
+  let active = 0;
+  let peak = 0;
   const run = (postError?: Error) =>
     registerProductionHost(args, access, async (url, init) => {
+      active++;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active--;
       if (init.body) {
         writes.push({ url, headers: init.headers, body: JSON.parse(init.body) });
         if (postError) throw postError;
@@ -139,7 +163,18 @@ function fixture(app = gateway) {
       const current = writes.length ? after : targets;
       return { app: { id, archived_at: null }, targets: current.filter((t) => t.app_id === id) };
     });
-  return { args, history, targets, after, deployments, reads, writes, run, result };
+  return {
+    args,
+    history,
+    targets,
+    after,
+    deployments,
+    reads,
+    writes,
+    run,
+    result,
+    peak: () => peak,
+  };
 }
 
 it.each([gateway, cover])(
@@ -148,13 +183,12 @@ it.each([gateway, cover])(
     const test = fixture(app);
     test.history.set(app === gateway ? cover : gateway, [row(app === gateway ? cover : gateway)]);
     await expect(test.run()).resolves.toBe("rel_42");
-    expect(test.reads.toSorted()).toEqual(
-      [gateway, cover]
-        .flatMap((id) => [
-          `https://orbit.powerformer.net/api/v1/apps/${id}`,
-          `https://orbit.powerformer.net/api/v1/deployments?appId=${id}&limit=100&offset=0`,
-        ])
-        .toSorted(),
+    expect(test.peak()).toBe(1);
+    expect(test.reads).toEqual(
+      [gateway, cover].flatMap((id) => [
+        `https://orbit.powerformer.net/api/v1/apps/${id}`,
+        `https://orbit.powerformer.net/api/v1/deployments?appId=${id}&limit=100&offset=0`,
+      ]),
     );
     expect(test.writes).toEqual([
       {
@@ -295,4 +329,153 @@ it("rechecks targets and deployments even when the POST receipt conflicts", asyn
   );
   expect(test.reads).toHaveLength(4);
   expect(test.writes).toHaveLength(1);
+});
+
+function response(status: number, body: string, headers: Record<string, string> = {}) {
+  const message = new IncomingMessage(new Socket());
+  message.statusCode = status;
+  message.headers = { "content-type": "application/json; charset=utf-8", ...headers };
+  message.complete = true;
+  message.push(Buffer.from(body));
+  message.push(null);
+  return message;
+}
+
+function preflight() {
+  const test = fixture();
+  return [
+    response(200, '{"items":[]}'),
+    response(200, '{"items":[]}'),
+    ...[gateway, cover].map((id) =>
+      response(
+        200,
+        JSON.stringify({
+          app: { id, archived_at: null },
+          targets: test.targets.filter((target) => target.app_id === id),
+        }),
+      ),
+    ),
+  ];
+}
+
+function runWithResponses(...responses: IncomingMessage[]) {
+  reply.mockReset();
+  for (const message of responses) reply.mockReturnValueOnce(message);
+  return registerProductionHost(fixture().args, access);
+}
+
+it("limits Cover history failure diagnostics to safe fields and stops before POST", async () => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const code = "permission_denied_" + "x".repeat(60);
+  const denied = response(403, JSON.stringify({ code, message: "private details", ...access }), {
+    server: "cloudflare",
+    "cf-ray": "abc123-SJC",
+    "set-cookie": "private cookie",
+    "x-jarvis-agent-token": access.reader,
+  });
+  await expect(runWithResponses(response(200, '{"items":[]}'), denied)).rejects.toThrow("HTTP 403");
+  expect(reply.mock.calls).toEqual(
+    [gateway, cover].map((id) => [
+      "GET",
+      `https://orbit.powerformer.net/api/v1/apps/${id}/releases?limit=100&offset=0`,
+    ]),
+  );
+  expect(error).toHaveBeenCalledExactlyOnceWith(
+    "Orbit request failed " +
+      JSON.stringify({
+        status: 403,
+        "content-type": "application/json",
+        server: "cloudflare",
+        "cf-ray": "abc123-SJC",
+        code: code.slice(0, 64),
+      }),
+  );
+});
+
+it.each([
+  ["text/html", "<html>private response</html>"],
+  ["application/json", '{"message":"private response","code":'],
+  ["application/json", '{"code":"denied\\n::warning::private response"}'],
+  ["application/json", '{"code":"denied%0D%0A"}'],
+  ["application/json", '{"code":{"message":"private response"}}'],
+  ["application/json", JSON.stringify({ code: access.build, message: "private response" })],
+  ["application/json", JSON.stringify({ code: "denied", message: "x".repeat(32_768) })],
+] as const)("isolates error bodies and reflected credentials for %s", async (type, body) => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const denied = response(403, body, {
+    "content-type": type,
+    server: access.reader,
+    "cf-ray": access.sponsor,
+  });
+  await expect(runWithResponses(denied)).rejects.toThrow(/^Orbit request failed with HTTP 403$/);
+  expect(error).toHaveBeenCalledExactlyOnceWith(
+    "Orbit request failed " + JSON.stringify({ status: 403, "content-type": type }),
+  );
+});
+
+it("drops injected headers and never exposes a successful response's parse error", async () => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const invalid = response(200, "private response", {
+    "content-type": "text/html\r\n::warning::unsafe",
+    server: "proxy%0A",
+    "cf-ray": "ray\u001b[31m",
+  });
+  await expect(runWithResponses(invalid)).rejects.toThrow(/^Invalid Orbit response$/);
+  expect(error).toHaveBeenCalledExactlyOnceWith('Orbit request failed {"status":200}');
+});
+
+it("keeps the unknown outcome STOP after a failed POST without retrying", async () => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(
+    runWithResponses(...preflight(), response(403, '{"code":"forbidden","message":"private"}')),
+  ).rejects.toThrow("Registration outcome unknown");
+  expect(reply.mock.calls.map(([method]) => method)).toEqual(["GET", "GET", "GET", "GET", "POST"]);
+  expect(error).toHaveBeenNthCalledWith(
+    1,
+    'Orbit request failed {"status":403,"content-type":"application/json","code":"forbidden"}',
+  );
+  expect(error).toHaveBeenNthCalledWith(2, expect.stringMatching(/^::error::STOP.*freeze/));
+});
+
+it("reports a failed post-check and still checks both apps without another POST", async () => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const setup = preflight();
+  await expect(
+    runWithResponses(
+      ...setup,
+      response(201, JSON.stringify(row(gateway))),
+      response(403, '{"code":"denied"}'),
+      response(200, '{"items":[]}'),
+      preflight()[3]!,
+      response(200, '{"items":[]}'),
+    ),
+  ).rejects.toThrow("Cannot confirm autoDeploy off");
+  expect(reply.mock.calls.map(([method]) => method)).toEqual([
+    "GET",
+    "GET",
+    "GET",
+    "GET",
+    "POST",
+    "GET",
+    "GET",
+    "GET",
+    "GET",
+  ]);
+  expect(error).toHaveBeenNthCalledWith(
+    1,
+    'Orbit request failed {"status":403,"content-type":"application/json","code":"denied"}',
+  );
+  expect(error).toHaveBeenNthCalledWith(
+    2,
+    expect.stringMatching(/^::error::STOP after registration POST/),
+  );
+});
+
+it("keeps malformed nested Orbit JSON out of preflight errors", async () => {
+  const test = fixture();
+  test.targets[0]!.config_json = "private target details";
+  await expect(test.run()).rejects.toThrow(/^Invalid Orbit JSON field$/);
+  test.history.set(gateway, [{ ...row(gateway), artifact_json: "private artifact details" }]);
+  await expect(test.run()).rejects.toThrow(/^Invalid Orbit JSON field$/);
+  expect(test.writes).toEqual([]);
 });

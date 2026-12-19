@@ -11,6 +11,17 @@ const cover = "app_134d01e0a32c4d94b14ee2371d3410e1";
 const apps = [gateway, cover];
 const repo = "nexu-io/od-platform";
 
+type OrbitAccess = { reader: string; sponsor: string; build: string };
+
+function parseOrbitField(value: string) {
+  try {
+    const field: unknown = JSON.parse(value);
+    return isRecord(field) ? field : undefined;
+  } catch {
+    throw new Error("Invalid Orbit JSON field");
+  }
+}
+
 function checkTargets(value: unknown, app: string) {
   const expected = new Set(app === gateway ? ["test", "prod"] : ["test"]);
   if (
@@ -28,26 +39,84 @@ function checkTargets(value: unknown, app: string) {
       typeof target.environment_id !== "string" ||
       !expected.delete(target.environment_id) ||
       typeof target.config_json !== "string" ||
-      JSON.parse(target.config_json)?.autoDeploy !== "off"
+      parseOrbitField(target.config_json)?.autoDeploy !== "off"
     )
       throw new Error("Unexpected target or autoDeploy is not explicitly off");
   }
   if (expected.size) throw new Error("Missing Orbit target");
 }
 
-async function orbitRequest(url: string, init: { headers: Record<string, string>; body?: string }) {
+function mediaType(response: IncomingMessage) {
+  return response.headers["content-type"]?.split(";", 1)[0]?.trim();
+}
+
+async function errorCode(response: IncomingMessage): Promise<unknown> {
+  const type = mediaType(response);
+  if (!type || !/^application\/(?:[a-z0-9.-]+\+)?json$/i.test(type)) return undefined;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of response) {
+    size += chunk.length;
+    if (size > 16_384) return undefined;
+    chunks.push(chunk);
+  }
+  const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return isRecord(body) ? body.code : undefined;
+}
+
+function responseFailure(
+  response: IncomingMessage,
+  access: OrbitAccess,
+  message: string,
+  code?: unknown,
+) {
+  function safe(value: unknown, pattern: RegExp) {
+    if (
+      typeof value === "string" &&
+      pattern.test(value) &&
+      !Object.values(access).some((secret) => value.includes(secret))
+    )
+      return value;
+  }
+  const headers = response.headers;
+  response.destroy();
+  console.error(
+    "Orbit request failed " +
+      JSON.stringify({
+        status: response.statusCode,
+        "content-type": safe(mediaType(response), /^[a-z0-9.+-]{1,32}\/[a-z0-9.+-]{1,64}$/i),
+        server: safe(headers.server, /^[A-Za-z0-9._/-]{1,64}$/),
+        "cf-ray": safe(headers["cf-ray"], /^[A-Za-z0-9-]{1,64}$/),
+        code: safe(code, /^[A-Za-z0-9._-]+$/)?.slice(0, 64),
+      }),
+  );
+  return new Error(message);
+}
+
+async function orbitRequest(
+  access: OrbitAccess,
+  url: string,
+  init: { headers: Record<string, string>; body?: string },
+) {
   const method = init.body ? "POST" : "GET";
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     https(url, { method, headers: init.headers, signal: AbortSignal.timeout(30_000) }, resolve)
       .on("error", reject)
       .end(init.body);
+  }).catch(() => {
+    throw new Error("Orbit request failed before receiving a response");
   });
   if (response.statusCode !== (init.body ? 201 : 200)) {
-    response.resume();
-    throw new Error(`Orbit request failed with HTTP ${response.statusCode}`);
+    const message = `Orbit request failed with HTTP ${response.statusCode}`;
+    const code = await errorCode(response).catch(() => {
+      throw responseFailure(response, access, message);
+    });
+    throw responseFailure(response, access, message, code);
   }
-  const data = await json(response);
-  if (!isRecord(data)) throw new Error("Invalid Orbit response");
+  const data = await json(response).catch(() => {
+    throw responseFailure(response, access, "Invalid Orbit response");
+  });
+  if (!isRecord(data)) throw responseFailure(response, access, "Invalid Orbit response");
   return data;
 }
 
@@ -58,8 +127,8 @@ function stopRegistration(message: string): never {
 
 export async function registerProductionHost(
   args: string[],
-  access: { reader: string; sponsor: string; build: string },
-  request = orbitRequest,
+  access: OrbitAccess,
+  request = orbitRequest.bind(null, access),
 ) {
   const [sourceSha, run, attempt, appId, digest, archived, smoked] = args;
   if (
@@ -103,7 +172,7 @@ export async function registerProductionHost(
       row.pr_number !== null ||
       row.build_request_id != null ||
       typeof row.artifact_json !== "string" ||
-      !isDeepStrictEqual(JSON.parse(row.artifact_json), artifact) ||
+      !isDeepStrictEqual(parseOrbitField(row.artifact_json), artifact) ||
       typeof row.id !== "string" ||
       !/^rel_[A-Za-z0-9_-]+$/.test(row.id)
     )
@@ -157,9 +226,12 @@ export async function registerProductionHost(
     }
   }
 
-  const matches = await Promise.all(apps.map(existing));
-  await Promise.all(apps.map(verifyTargets));
-  const found = matches[apps.indexOf(appId)];
+  let found: string | undefined;
+  for (const app of apps) {
+    const match = await existing(app);
+    if (app === appId) found = match;
+  }
+  for (const app of apps) await verifyTargets(app);
   if (found) return found;
   let result;
   try {
@@ -176,19 +248,27 @@ export async function registerProductionHost(
       `STOP. Registration outcome unknown for ${appId}, build ${buildId}, digest ${digest}. Keep the configuration freeze in place. Post-registration checks did not run. Use read-only Orbit access to check releases and deployments for both the gateway and Cover before deciding whether to retry.`,
     );
   }
-  const checks = await Promise.all(
-    apps.flatMap((app) => [
-      verifyTargets(app).catch(() => `Cannot confirm autoDeploy off for all targets of ${app}`),
-      checkDeployments(app, result.id).catch(() => `Cannot verify deployments for ${app}`),
-    ]),
-  );
+  const checks: string[] = [];
+  for (const app of apps) {
+    try {
+      await verifyTargets(app);
+    } catch {
+      checks.push(`Cannot confirm autoDeploy off for all targets of ${app}`);
+    }
+    try {
+      const deployment = await checkDeployments(app, result.id);
+      if (deployment) checks.push(deployment);
+    } catch {
+      checks.push(`Cannot verify deployments for ${app}`);
+    }
+  }
   let release: string | undefined;
   try {
     release = receipt(result, appId);
   } catch {
     checks.push("Conflicting Orbit release receipt");
   }
-  const failures = checks.filter(Boolean).join(". ");
+  const failures = checks.join(". ");
   if (!release || failures) {
     stopRegistration(
       `STOP after registration POST for ${appId} (${release ?? buildId}). ${failures}. Inspect Orbit before retrying.`,
