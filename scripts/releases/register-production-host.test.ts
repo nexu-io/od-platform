@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
@@ -7,20 +8,22 @@ import { parse } from "yaml";
 import { checkWorkflows } from "../check-workflow-permissions.ts";
 import { registerProductionHost } from "./register-production-host.ts";
 
-const reply = vi.hoisted(() => vi.fn<(method: string, url: string) => IncomingMessage>());
+const reply = vi.hoisted(() => vi.fn<(method: string, url: string) => IncomingMessage | Error>());
 vi.mock("node:https", () => ({
   request: (
     url: string,
     options: { method: string },
     receive: (response: IncomingMessage) => void,
-  ) => ({
-    on() {
-      return this;
-    },
-    end() {
-      receive(reply(options.method, url));
-    },
-  }),
+  ) => {
+    const request = new EventEmitter();
+    return Object.assign(request, {
+      end() {
+        const result = reply(options.method, url);
+        if (result instanceof Error) queueMicrotask(() => request.emit("error", result));
+        else receive(result);
+      },
+    });
+  },
 }));
 
 const gateway = "app_3c25fc36b31149c5a31a993e0ab9ba64";
@@ -303,6 +306,10 @@ it.each([3, 4, 5, 6])(
   },
 );
 
+function unknownOutcome(app: string) {
+  return `STOP. Registration outcome unknown for ${app}, build ${buildId}, digest ${digest}. Keep the configuration freeze in place. Post-registration checks did not run. Use read-only Orbit access to check releases and deployments for both the gateway and Cover before deciding whether to retry.`;
+}
+
 it.each([
   new DOMException("Request timed out", "TimeoutError"),
   new SyntaxError("Unreadable response body"),
@@ -310,9 +317,7 @@ it.each([
   using error = vi.spyOn(console, "error").mockImplementation(() => {});
   const test = fixture(cover);
   await expect(test.run(failure)).rejects.toThrow("Registration outcome unknown");
-  expect(error).toHaveBeenCalledExactlyOnceWith(
-    `::error::STOP. Registration outcome unknown for ${cover}, build ${buildId}, digest ${digest}. Keep the configuration freeze in place. Post-registration checks did not run. Use read-only Orbit access to check releases and deployments for both the gateway and Cover before deciding whether to retry.`,
-  );
+  expect(error).toHaveBeenCalledExactlyOnceWith("::error::" + unknownOutcome(cover));
   expect(test.writes).toHaveLength(1);
   expect(test.reads).toEqual([]);
 });
@@ -358,11 +363,41 @@ function preflight() {
   ];
 }
 
-function runWithResponses(...responses: IncomingMessage[]) {
+function runWithResponses(...responses: (IncomingMessage | Error)[]) {
   reply.mockReset();
   for (const message of responses) reply.mockReturnValueOnce(message);
   return registerProductionHost(fixture().args, access);
 }
+
+it.each([
+  {
+    phase: "preflight",
+    setup: () => [response(200, '{"items":[]}')],
+    methods: ["GET", "GET"],
+    message: "Orbit request failed before receiving a response",
+    diagnostics: [],
+  },
+  {
+    phase: "POST",
+    setup: preflight,
+    methods: ["GET", "GET", "GET", "GET", "POST"],
+    message: unknownOutcome(gateway),
+    diagnostics: [["::error::" + unknownOutcome(gateway)]],
+  },
+])(
+  "stops without retrying or leaking a $phase transport error before headers",
+  async ({ setup, methods, message, diagnostics }) => {
+    using error = vi.spyOn(console, "error").mockImplementation(() => {});
+    using log = vi.spyOn(console, "log").mockImplementation(() => {});
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failure = new Error(`socket reset ${JSON.stringify(access)}\n::warning::private details`);
+    await expect(runWithResponses(...setup(), failure)).rejects.toStrictEqual(new Error(message));
+    expect(reply.mock.calls.map(([method]) => method)).toEqual(methods);
+    expect(error.mock.calls).toEqual(diagnostics);
+    expect(log).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  },
+);
 
 it("limits Cover history failure diagnostics to safe fields and stops before POST", async () => {
   using error = vi.spyOn(console, "error").mockImplementation(() => {});
