@@ -11,7 +11,7 @@ import {
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
-import type { readGameFullSite } from "./env.ts";
+import { allowSameSite, type readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
 import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
@@ -123,7 +123,7 @@ export function studioIp(
     ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
   )
     return;
-  const sameSite = site.sameSiteRouter;
+  const sameSite = allowSameSite && site.sameSiteRouter;
   if (sameSite && origin.origin === sameSite.origin.origin) {
     if (
       studio.trusted.length !== 3 ||
@@ -315,7 +315,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     const started = performance.now();
     const startedAt = Date.now();
     const client = request.socket;
-    const sameSite = studio && production.sameSiteRouter;
+    const sameSite = allowSameSite && studio && production.sameSiteRouter;
     const origin =
       sameSite && request.headers["x-forwarded-host"] === sameSite.origin.host
         ? sameSite.origin

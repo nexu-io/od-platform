@@ -746,10 +746,12 @@ export function readProductionSite() {
     ...(studio && { studio }),
     ...(passthrough && {
       studioPassthrough: studioVerifier(env.OD_STUDIO_ROUTER_SIGNING_KEY),
-      sameSiteRouter: sameSiteRouter(
-        env.OD_STUDIO_SAME_SITE_SIGNING_KEY,
-        env.OD_STUDIO_ROUTER_SIGNING_KEY,
-      ),
+      ...(allowSameSite && {
+        sameSiteRouter: sameSiteRouter(
+          env.OD_STUDIO_SAME_SITE_SIGNING_KEY,
+          env.OD_STUDIO_ROUTER_SIGNING_KEY,
+        ),
+      }),
     }),
     ...(sm && { testTarget: "sm" as const }),
     ...(!test &&
@@ -765,3 +767,10 @@ export function readProductionSite() {
     trusted: chain.map((ranges) => proxyRanges("OD_PROD_PROXY_CHAIN", ranges)),
   };
 }
+
+// tsdown reads the Docker build argument here, then inlines the decision in the bundle.
+declare const OD_PROD_REMOTE_HOST: boolean;
+export const allowSameSite =
+  typeof OD_PROD_REMOTE_HOST === "undefined"
+    ? process.env.OD_PROD_REMOTE_HOST !== "1"
+    : !OD_PROD_REMOTE_HOST;
