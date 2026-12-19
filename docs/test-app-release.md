@@ -565,10 +565,12 @@ to return to the two-product registry.
 
 ### Fixed Design gateway build window
 
-The Docker context is the merge source `d2455a8bd354a6eba271c3f6a3610ac12fd4eada`
-with tree `d0efe014885a6620347def48cc48484225122538`. This brings frozen main
-`dddcf3b6903466a1db0db9b38d212f8d3dabfcb1` into the Design branch. The source
-and tree are pinned in `scripts/lib/design-gateway.json`.
+The Docker context is the merge source `c2c008bf3afd1cfe26bc81d0f63aaa53638b1a9f`
+with tree `f4981a60562caab05f5adf93dd609acfc95fde0a`. It includes the Design
+sidebar (#398) and main through `f7ba927082cfbad8b68ff34a2823a26829f5f407`,
+including mounted host rotation (#397) and the Game main signing source
+(#396). The follow-up commit pins this source and tree in
+`scripts/lib/design-gateway.json`.
 
 1. Review #400 and verify its commit list contains that source and tree.
    After merge, check that the resulting `feat/design-gateway` commit is the

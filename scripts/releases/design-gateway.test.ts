@@ -11,8 +11,8 @@ import { expect, it } from "vitest";
 import { checkWorkflows } from "../check-workflow-permissions.ts";
 
 const read = (file: string) => readFileSync(".github/workflows/" + file, "utf8");
-const source = "d2455a8bd354a6eba271c3f6a3610ac12fd4eada";
-const tree = "d0efe014885a6620347def48cc48484225122538";
+const source = "c2c008bf3afd1cfe26bc81d0f63aaa53638b1a9f";
+const tree = "f4981a60562caab05f5adf93dd609acfc95fde0a";
 const builder = "a".repeat(40);
 const name = "feat/design-gateway";
 const approval = {
