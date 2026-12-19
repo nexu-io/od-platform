@@ -1,3 +1,4 @@
+import { draftPage, legacyDraftPage } from "./studio-draft-carry.ts";
 import studioMenu from "../../../registry/studio-sidebar.json" with { type: "json" };
 import { accountRollout } from "./account-rollout.ts";
 import { studioSidebar } from "../../../registry/studio-sidebar.ts";
@@ -146,7 +147,10 @@ export function productionRequestListener(
     if (options.isDraining?.()) return c.body(null, 503, { Connection: "close" });
     const ip = productionIp(incoming, site.trusted);
     if (!ip) return c.body(null, 400);
-    if (route === "upstream" || route === "invalid" || route === "too-long") return c.notFound();
+    if (route === "draft" && site.studio && incoming.url === legacyDraftPage)
+      return draftPage(c.req.raw, legacyDraftPage, origin.origin, site.studio.publicOrigin);
+    if (route === "draft" || route === "upstream" || route === "invalid" || route === "too-long")
+      return c.notFound();
     if (route === "missing" || (route === "game-paired" && (!motion || !game))) return c.notFound();
     const handler = route.startsWith("game-") ? game : motion;
     if (!handler) return c.body(null, 503, { "Cache-Control": "no-store" });

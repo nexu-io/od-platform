@@ -1,3 +1,5 @@
+import { draftPage, draftStart, draftComplete, draftResume } from "./studio-draft-carry.ts";
+import { productionOrigin } from "../../../registry/production-site.ts";
 import { studioCoverBase, studioCoverPath } from "./studio-game-cover.ts";
 import { gameComplete, gameSync, gameUpgrade, studioRedirects } from "./studio-redirect.ts";
 import { studioTaskList } from "./studio-tasks.ts";
@@ -146,6 +148,8 @@ function route(
   site: ProductionSite,
 ): Route | undefined {
   const read = method === "GET" || method === "HEAD";
+  if (site.forward && (path === draftStart || path === draftComplete || path === draftResume))
+    return { target: "site", path };
   if (path === studioTasks)
     return site.motion && site.forward && method === "GET" ? { target: "site", path } : undefined;
   for (const app of [studioMotion, studioGame]) {
@@ -444,6 +448,11 @@ export function studioHandler(
     if (!selected || checked !== selected.target) return failure(404);
     const { target, asset } = selected;
     if (forbiddenHeaders.some((name) => c.req.raw.headers.has(name))) return failure(400);
+    if (path === draftStart || path === draftComplete || path === draftResume) {
+      if (raw !== path) return failure(400);
+      const legacy = site.test ? testServices(site.testTarget).origin : productionOrigin;
+      return draftPage(c.req.raw, path, legacy, studio.publicOrigin);
+    }
     const callback = studio.redirects.get(target === MOTION_PRODUCT ? target : "game");
     const auth = target === MOTION_PRODUCT ? studioMotion.services.auth : studioGame.services.auth;
     const callbackPath = within(path, auth + "/callback");

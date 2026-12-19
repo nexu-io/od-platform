@@ -827,16 +827,28 @@ it.each(apps)(
     expect(storage.get(archive)).toBe("important");
     await session.getAccount(true);
     expect(storage.get(home)).toBe("important");
+    local.setItem(legacy, "edited");
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const save = storage.set;
+    const blocked = vi.spyOn(storage, "set").mockImplementation((key, ...args) => {
+      if (key === archive) throw new Error("quota");
+      return save(key, ...args);
+    });
     f.user("bob");
     receive(event("switch"));
     await session.getAccount();
-    expect(storage.get(archive)).toBe("important");
+    expect(session.snapshot().pair).toBe("unavailable");
+    expect(local.getItem(legacy)).toBe("edited");
+    expect(warn).toHaveBeenCalled();
+    blocked.mockRestore();
+    await session.getAccount(true);
+    expect(storage.get(archive)).toBe("edited");
     expect(local.getItem(legacy)).toBeNull();
     f.user("alice");
     receive(event("switch"));
     await session.getAccount();
-    expect(local.getItem(legacy)).toBe("important");
-    expect(storage.get(home)).toBe("important");
+    expect(local.getItem(legacy)).toBe("edited");
+    expect(storage.get(home)).toBe("edited");
   },
 );
 

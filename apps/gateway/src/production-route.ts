@@ -1,3 +1,4 @@
+import { legacyDraftPage } from "./studio-draft-carry.ts";
 import { testServices } from "./rehearsal.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
@@ -42,6 +43,7 @@ function owner(path: string, site: ProductionSite, forwarded: boolean) {
     (path === "/healthz" || (site.motion && path === motionMount.shellAssetPrefix + "/healthz"))
   )
     return "game-original";
+  if (site.studio && site.forward && path === legacyDraftPage) return "draft";
   if (path === "/healthz" || path === "/readyz") return "probe";
   if (site.game) {
     if (path === productionGameShell || path.startsWith(productionGameShell + "/"))
@@ -66,6 +68,7 @@ function owner(path: string, site: ProductionSite, forwarded: boolean) {
 
 export function productionRoute(request: IncomingMessage, site: ProductionSite, upgrade: boolean) {
   const bases = [
+    ...(site.studio && site.forward ? [legacyDraftPage] : []),
     "/healthz",
     "/readyz",
     ...(site.motion ? [motionMount.mountBase] : []),
