@@ -1,4 +1,4 @@
-import { studioVerifier } from "./studio-passthrough.ts";
+import { sameSiteRouter, studioVerifier } from "./studio-passthrough.ts";
 import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import { studioLegacyTestOrigin, studioTestGateway } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
@@ -744,7 +744,15 @@ export function readProductionSite() {
   const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
     ...(studio && { studio }),
-    ...(passthrough && { studioPassthrough: studioVerifier(env.OD_STUDIO_ROUTER_SIGNING_KEY) }),
+    ...(passthrough && {
+      studioPassthrough: studioVerifier(env.OD_STUDIO_ROUTER_SIGNING_KEY),
+      ...(allowSameSite && {
+        sameSiteRouter: sameSiteRouter(
+          env.OD_STUDIO_SAME_SITE_SIGNING_KEY,
+          env.OD_STUDIO_ROUTER_SIGNING_KEY,
+        ),
+      }),
+    }),
     ...(sm && { testTarget: "sm" as const }),
     ...(!test &&
       motion &&
@@ -759,3 +767,10 @@ export function readProductionSite() {
     trusted: chain.map((ranges) => proxyRanges("OD_PROD_PROXY_CHAIN", ranges)),
   };
 }
+
+// tsdown reads the Docker build argument here, then inlines the decision in the bundle.
+declare const OD_PROD_REMOTE_HOST: boolean;
+export const allowSameSite =
+  typeof OD_PROD_REMOTE_HOST === "undefined"
+    ? process.env.OD_PROD_REMOTE_HOST !== "1"
+    : !OD_PROD_REMOTE_HOST;
