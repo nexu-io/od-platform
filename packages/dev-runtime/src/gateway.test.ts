@@ -262,3 +262,65 @@ test.each([
     expect(await response.json()).toEqual({ products: [{ name: product }], sidebar: expected });
   },
 );
+
+test("local studios share the disposable account and keep private project reads behind it", async () => {
+  using key = createLocalDesignKey();
+  let middleware: ReturnType<typeof createDevGatewayMiddleware>;
+  await using local = await serve((req, res) =>
+    middleware(req, res, () => res.writeHead(418).end()),
+  );
+  const { origin } = local;
+  await using motion = await startLocalMotionSession({
+    origin,
+    studios: true,
+    appUserId: "alice",
+    workspaceId: "team",
+  });
+  middleware = createDevGatewayMiddleware({
+    ...designOptions,
+    localDesign: {
+      origin,
+      motionUrl: motion.motionUrl,
+      signing: key.signing,
+      studioShell: "shell",
+    },
+  });
+  const registry = await (await fetch(origin + "/__od/registry")).json();
+  expect(registry).toMatchObject({
+    sidebar: defaults,
+    products: [
+      { name: "design", features: designOptions.features },
+      { name: "motion", features: { diskless: true } },
+      { name: "game" },
+    ],
+  });
+  expect(JSON.stringify(registry)).not.toContain(motion.motionUrl);
+  const game = origin + productApiPrefix("game");
+  const service = origin + motionApiPrefix;
+  const headers = { cookie: motion.cookie };
+  expect(await (await fetch(game + "/games")).json()).toMatchObject({
+    games: [],
+    counts: {},
+    nextOffset: null,
+  });
+  expect(await (await fetch(service + "/template-catalog")).json()).toMatchObject({
+    catalogReady: true,
+    total: 1,
+  });
+  const projects = service + "/projects";
+  for (const resource of [projects, game + "/super-agent/chats"]) {
+    expect((await fetch(resource)).status).toBe(401);
+    expect((await fetch(resource, { headers: { cookie: "om_session=other" } })).status).toBe(401);
+    expect((await fetch(resource, { headers })).status).toBe(200);
+    expect((await fetch(resource, { headers, method: "POST" })).status).toBe(404);
+  }
+  const catalog = (await (await fetch(projects, { headers })).json()) as { activeId: string };
+  const preview = service + "/preview/open?projectId=";
+  const open = { headers, method: "POST" };
+  expect((await fetch(preview + "missing", open)).status).toBe(404);
+  const result = await fetch(preview + catalog.activeId, open);
+  expect(await result.json()).toMatchObject({ artifact: { projectId: catalog.activeId } });
+  const html = origin + productApiPrefix("projects") + "/" + catalog.activeId + "/preview";
+  expect((await fetch(html)).status).toBe(401);
+  expect(await (await fetch(html, { headers })).text()).toContain("data-composition-id");
+});

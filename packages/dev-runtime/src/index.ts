@@ -1,3 +1,4 @@
+export { buildLocalStudios } from "./local-studios.ts";
 import { isProductName } from "@opendesignai/contracts";
 
 export { createLocalDesignKey } from "./local-design.ts";

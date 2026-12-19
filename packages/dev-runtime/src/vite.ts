@@ -69,7 +69,10 @@ export function odDevShell({
       const file = resolve(root, manifestPath);
       const displayPath = relative(root, file).split(sep).join("/");
       const shell = readShellMeta();
-      const shellDir = await realpath(fileURLToPath(new URL("./shell/", import.meta.url)));
+      const shellDir = await realpath(
+        gatewayOptions.localDesign?.studioShell ||
+          fileURLToPath(new URL("./shell/", import.meta.url)),
+      );
       const html = (await readFile(join(shellDir, "index.html"), "utf8")).replaceAll(
         /<script(?=[^>]*\bsrc="\/__od\/shell\/)/g,
         "<script vite-ignore",
@@ -125,6 +128,11 @@ export function odDevShell({
           sendJson(req, res, { devRuntimeVersion, contractsVersion, products: current.products });
         } else if (path === STATUS_PATH) {
           sendJson(req, res, current.diagnostics);
+        } else if (
+          gatewayOptions.localDesign?.studioShell &&
+          /^\/design-system\/providers\/[\w/-]+\.svg$/.test(path)
+        ) {
+          void sendShellAsset(req, res, shellDir, path.slice(1)).catch(next);
         } else if (path.startsWith(shellBase) || path === shellBase.slice(0, -1)) {
           void sendShellAsset(req, res, shellDir, path.slice(shellBase.length)).catch(next);
         } else {
