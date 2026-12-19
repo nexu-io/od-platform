@@ -18,7 +18,7 @@ export const workflowGuards = new Map([
   ],
   [
     "build-test-app.yml/attest",
-    "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main'",
+    "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main' || inputs.app == 'design' && github.ref == 'refs/heads/feat/design-gateway' && github.sha == vars.OD_DESIGN_TEST_BUILDER_SHA && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/feat/design-gateway')",
   ],
   [
     "ci.yml/attest-motion",

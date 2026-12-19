@@ -1,4 +1,6 @@
 import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
+import session from "../../registry/game-session.json" with { type: "json" };
+import gameMount from "../../registry/game-mount.json" with { type: "json" };
 import { designSites } from "../../registry/design-delivery.ts";
 import builds from "../../registry/test-app-builds.json" with { type: "json" };
 import { randomUUID } from "node:crypto";
@@ -266,6 +268,7 @@ async function testApp(root: string) {
     const version = ok(["pack", "--build", build, "--artifact", dir, "--source", sha]);
     const installArgs = ["install", ...scope, "--artifact", dir];
     expect(run(installArgs, { FIXTURE_SIGNER: signer }).status).toBe(1);
+    expect(run(installArgs, { FIXTURE_REF: "refs/heads/feat/design-gateway" }).status).toBe(1);
     expect(ok(installArgs)).toBe(version);
     const release = JSON.parse(readFileSync(join(dir, "release.json"), "utf8"));
     const args = ["archive", "--to", version, "--builder", source, "--source", sha];
@@ -827,6 +830,7 @@ it("rejects Test Motion archive and pointer scope mismatches", async () => {
   for (const invalid of [
     { FIXTURE_SIGNER: "ci" },
     { FIXTURE_ATTESTATION: "unsigned" },
+    { FIXTURE_REF: "refs/heads/feat/design-gateway" },
     { FIXTURE_SOURCE: "b".repeat(40) },
   ])
     expect(installMotion(graph, body.source, invalid).stderr).toContain("provenance");
@@ -1209,7 +1213,11 @@ it.each(designSites)(
     const second = join(root, "second");
     const old = await documentHost(first);
     await documentHost(second);
-    const design = { name: "design", serviceUrl: site.service };
+    const design = {
+      name: "design",
+      serviceUrl: site.service,
+      features: { platformSession: true },
+    };
     const shared = site.site === "shared-test";
     const products = shared
       ? [
@@ -1217,16 +1225,18 @@ it.each(designSites)(
           { name: "motion", serviceUrl: overlay.motion },
           design,
         ]
-      : [design];
+      : [
+          { name: "motion", serviceUrl: session.motionService },
+          { name: "game", serviceUrl: gameMount.serviceUrl },
+          design,
+        ];
     await writeJson(registry, {
       products,
-      appDelivery: shared ? ["game", "design"] : ["design"],
+      appDelivery: ["game", "design"],
       designTestPartition: site.partition,
-      ...(shared && {
-        services: motionRegistry.services,
-        gameTestPartition: overlay.partition,
-        sharedSessionCookies: { motion: "omm_session" },
-      }),
+      services: motionRegistry.services,
+      gameTestPartition: shared ? overlay.partition : "game-mount-1214",
+      sharedSessionCookies: { motion: shared ? "omm_session" : "om_session" },
     });
 
     const command = (action: string, ...args: string[]) => [
@@ -1301,6 +1311,14 @@ it.each(designSites)(
       appendFileSync(html, "!");
       expect(run(installCommand).stderr).toContain("frame inventory");
       writeFileSync(html, label);
+      expect(run(installCommand, { FIXTURE_REF: "refs/heads/feat/design-other" }).stderr).toContain(
+        "provenance",
+      );
+      const feature = { FIXTURE_REF: "refs/heads/feat/design-gateway" };
+      expect(run(installCommand, { ...feature, FIXTURE_SOURCE: sha }).stderr).toContain(
+        "provenance",
+      );
+      expect(run(installCommand, feature).status).toBe(0);
       expect(ok(installCommand)).toBe(version);
       const archive = command(
         "archive",

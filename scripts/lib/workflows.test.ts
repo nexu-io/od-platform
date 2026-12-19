@@ -375,6 +375,13 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(attest).toContain("needs: build");
   expect(attest).toContain("github.event_name == 'workflow_dispatch'");
   expect(attest).toContain("build-test-app.yml@refs/heads/main");
+  for (const job of [build, attest]) {
+    expect(job).toContain(
+      "inputs.app == 'design' && github.ref == 'refs/heads/feat/design-gateway' && github.sha == vars.OD_DESIGN_TEST_BUILDER_SHA",
+    );
+  }
+  expect(attest).toContain("build-test-app.yml@refs/heads/feat/design-gateway");
+  expect(attest).toContain('build-test-app "$GITHUB_SHA" "$GITHUB_REF"');
   expect(attest).not.toMatch(/npm run|working-directory: product|repository: \$\{\{/);
   expect(attest).toMatch(
     /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*actions\/attest-build-provenance@[^]*app-release\/release\.json[^]*verify_attestation[^]*build-test-app "\$GITHUB_SHA"/,

@@ -21,7 +21,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main'
+    if: github.repository == 'nexu-io/od-platform' && (github.ref == 'refs/heads/main' || (inputs.app == 'design' && github.ref == 'refs/heads/feat/design-gateway' && github.sha == vars.OD_DESIGN_TEST_BUILDER_SHA))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -34,6 +34,9 @@ jobs:
         id: product
         run: |
           [[ "$APP" =~ ^[a-z][a-z0-9-]{0,63}$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            [[ "$GITHUB_REF" == refs/heads/feat/design-gateway && "$APP" == design ]]
+          fi
           repo=$(jq -er --arg app "$APP" '.[$app].repository' registry/test-app-builds.json)
           branch=$(jq -er --arg app "$APP" '.[$app].branch' registry/test-app-builds.json)
           tip=$(git ls-remote --exit-code "https://github.com/$repo.git" "refs/heads/$branch" | cut -f1)
@@ -86,7 +89,7 @@ jobs:
           retention-days: 1
 
   attest:
-    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main'
+    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main' || inputs.app == 'design' && github.ref == 'refs/heads/feat/design-gateway' && github.sha == vars.OD_DESIGN_TEST_BUILDER_SHA && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/feat/design-gateway')
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -127,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           source scripts/lib/verify-attestation.sh
-          verify_attestation "$RUNNER_TEMP/app-release/release.json" build-test-app "$GITHUB_SHA"
+          verify_attestation "$RUNNER_TEMP/app-release/release.json" build-test-app "$GITHUB_SHA" "$GITHUB_REF"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-release
