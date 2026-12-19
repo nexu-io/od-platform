@@ -1,18 +1,12 @@
 import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
 import { randomUUID } from "node:crypto";
-import { ogsdOrigin, ogsdBase } from "../../registry/ogsd-game.ts";
-import { mountedReader } from "../../apps/gateway/src/game-mount.ts";
-import { laneOptions, laneShell } from "../lib/ogsd-fixture.ts";
 import { checkHostReadback } from "./host-readback.ts";
 import { targets } from "../../apps/gateway/src/rehearsal.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import motionRegistry from "../../compose/registry.motion.json" with { type: "json" };
 import { laneGame } from "../../apps/gateway/src/ogsd.ts";
-import { promisify } from "node:util";
-import { createServer } from "node:http";
-import { once } from "node:events";
 import { digest } from "../../apps/gateway/src/motion-metadata.ts";
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   cpSync,
   unlinkSync,
@@ -22,12 +16,11 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { productBasePath } from "../../packages/contracts/src/product-binding.ts";
 import { createGateway } from "../../apps/gateway/src/app.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
-import { initialPointer, readState } from "../../apps/gateway/src/pointers/model.ts";
 import { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
 import {
   artifact as writeArtifact,
@@ -40,12 +33,16 @@ import {
 import { checkArchiveReceipt } from "./test-archive.ts";
 import { tempDirectory } from "../lib/temp-directory.ts";
 import { buildGameFixtures, gameFixtures } from "./game-test-graphs.ts";
-
-const source = "a".repeat(40);
-const signer = "build-game-test";
-const fixtures = resolve("scripts/fixtures/attestation");
-const publisher =
-  "arn:aws:sts::186593931982:assumed-role/refly-test-od-game-artifact-publisher/fixture";
+import {
+  sharedRegistry,
+  signer,
+  source,
+  fixtures,
+  publisher,
+  fakeArchive,
+  pointerFixture,
+  replaceOption,
+} from "../lib/test-pointer-fixture.ts";
 
 function install(root: string, label: string, environment = "test", overrides = {}) {
   return spawnSync(
@@ -101,69 +98,6 @@ it("fails closed on missing or unrelated attestations and wrong deployment scope
     expect(install(temp.path, "N", env).status).toBe(1);
   expect(existsSync(join(temp.path, "store", "releases", gameFixtures[1].graph))).toBe(false);
 });
-
-function archiveEnvironment(root: string, overrides: object) {
-  return {
-    PATH: `${root}:${fixtures}:${dirname(process.execPath)}:/usr/bin:/bin`,
-    FIXTURE_SIGNER: signer,
-    FIXTURE_SOURCE: source,
-    FIXTURE_ROLE: publisher,
-    AWS_ACCESS_KEY_ID: "fixture",
-    AWS_SECRET_ACCESS_KEY: "fixture",
-    AWS_SESSION_TOKEN: "fixture",
-    ...overrides,
-  };
-}
-
-function fakeArchive(root: string) {
-  writeFileSync(
-    join(root, "aws"),
-    `#!${process.execPath}
-const fs = require("node:fs");
-const assert = require("node:assert/strict");
-const path = require("node:path");
-const { hash } = require("node:crypto");
-const args = process.argv.slice(2);
-const option = name => args[args.indexOf(name) + 1];
-assert.equal(option("--region"), "us-east-1");
-assert.equal(option("--cli-connect-timeout"), "5");
-assert.equal(option("--cli-read-timeout"), "30");
-if (args.includes("get-caller-identity")) {
-  console.log(process.env.FIXTURE_ROLE);
-  process.exit(0);
-}
-const op = option("s3api");
-const key = option("--key");
-assert.equal(option("--expected-bucket-owner"), "186593931982");
-assert.equal(option("--bucket"), "refly-test-od-gateway-assets-186593931982");
-const target = path.join(__dirname, key);
-fs.appendFileSync(path.join(__dirname, "calls"), op + " " + key + "\\n");
-if (op === "get-object") {
-  fs.copyFileSync(target, args.at(-1));
-} else {
-  assert.equal(op, "put-object");
-  assert.equal(option("--if-none-match"), "*");
-  const bytes = fs.readFileSync(option("--body"));
-  assert.equal(option("--checksum-sha256"), hash("sha256", bytes, "base64"));
-  if (process.env.FIXTURE_DENY || fs.existsSync(target)) {
-    console.error(process.env.FIXTURE_DENY ? "(AccessDenied) PutObject" : "(PreconditionFailed) PutObject");
-    process.exit(1);
-  }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, bytes, { flag: "wx" });
-}
-`,
-    { mode: 0o755 },
-  );
-  return (
-    overrides = {},
-    args = ["scripts/releases/game-test-archive.ts", join(root, "build"), source],
-  ) =>
-    spawnSync(process.execPath, args, {
-      encoding: "utf8",
-      env: archiveEnvironment(root, overrides),
-    });
-}
 
 it("checks both descriptors, files, builder SHA and role before the first write", async () => {
   using temp = tempDirectory("game-test-preflight-");
@@ -474,12 +408,6 @@ async function verifyIsolatedRelease(site: typeof laneGame) {
   expect(archive()).toBe(graph.version);
 }
 
-function replaceOption(args: string[], flag: string, value?: string) {
-  const index = args.indexOf(flag);
-  if (index < 0) throw new Error("Missing option " + flag);
-  return args.toSpliced(index, 2, ...(value === undefined ? [] : [flag, value]));
-}
-
 async function rejectMotionTargets(
   run: (args: string[], overrides?: object) => Promise<unknown>,
   args: string[],
@@ -495,77 +423,6 @@ async function rejectMotionTargets(
     await expect(run(invalid)).rejects.toMatchObject({
       stderr: expect.stringContaining("Test Motion requires an immutable fallback"),
     });
-}
-
-async function pointerFixture(root: string, product = "game") {
-  let conflict = false;
-  const operations: string[] = [];
-  const transactions: string[] = [];
-  let current: unknown;
-  const audit: unknown[] = [];
-  const server = createServer((req, res) => {
-    const operation = String(req.headers["x-amz-target"]).split(".").at(-1)!;
-    operations.push(operation);
-    let payload = "";
-    req.setEncoding("utf8");
-    req.on("data", (chunk: string) => {
-      payload += chunk;
-    });
-    req.on("end", () => {
-      if (operation === "TransactWriteItems") {
-        if (conflict) {
-          res.writeHead(400, { "Content-Type": "application/x-amz-json-1.0" });
-          res.end(
-            JSON.stringify({
-              __type: "TransactionCanceledException",
-              CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
-            }),
-          );
-          return;
-        }
-        transactions.push(payload);
-        const [record, entry] = JSON.parse(payload).TransactItems;
-        current = record.Put.Item;
-        audit.push(entry.Put.Item);
-      }
-      res.writeHead(200, { "Content-Type": "application/x-amz-json-1.0" });
-      res.end(
-        JSON.stringify(
-          operation === "GetItem"
-            ? { Item: current }
-            : operation === "Query"
-              ? { Items: audit }
-              : {},
-        ),
-      );
-    });
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing local DynamoDB endpoint");
-  const env = archiveEnvironment(root, {
-    FIXTURE_SIGNER: "build-test-app",
-    FIXTURE_ROLE: publisher.replace(
-      "game-artifact",
-      product === MOTION_PRODUCT ? "motion-pointer" : "release-pointers",
-    ),
-    AWS_ENDPOINT_URL_DYNAMODB: "http://127.0.0.1:" + address.port,
-  });
-  const run = (command: string[], overrides = {}) =>
-    promisify(execFile)(process.execPath, command, {
-      env: { ...env, ...overrides },
-      timeout: 5000,
-    });
-  return {
-    run,
-    operations,
-    transactions,
-    conflict() {
-      conflict = true;
-    },
-    [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
-  };
 }
 
 async function checkDynamoReceipts(
@@ -702,18 +559,7 @@ async function motionCli(root: string) {
   const graph = await writeArtifact(join(root, "input"), body);
   const registryFile = join(root, "registry.json");
   const key = "motion-mount-shared-test";
-  const registry = {
-    products: [
-      { name: "motion", serviceUrl: overlay.motion },
-      { name: "game", serviceUrl: overlay.service },
-    ],
-    services: motionRegistry.services,
-    sharedSessionCookies: { motion: "omm_session" },
-    gameTestPartition: overlay.partition,
-    appDelivery: ["game"],
-    motionDelivery: "import-map",
-    motionTestPartition: key,
-  };
+  const registry = sharedRegistry;
   await writeJson(registryFile, registry);
   const cli = "scripts/releases/motion-release.ts";
   const scope = [
@@ -892,233 +738,6 @@ it("installs and archives two signed Test Motion builds, rolls back and rejects 
   expect(exec(role, [...secondArchive, ...partition]).stdout.trim()).toBe(next.version);
   await checkDynamoReceipts(root, activate, graph, recover, status, key, next.version);
 }, 30000);
-
-async function laneRotation(root: string) {
-  const { cli, registryFile, scope, store } = await testApp(root);
-  const { version, fingerprint: old } = await laneShell(root);
-  await writeJson(registryFile, laneOptions.registry);
-  await documentHost(join(root, "second"));
-  const descriptor = readFileSync(join(store, "releases", version, "release.json"));
-  writeFileSync(join(store, "test-" + version + ".sha256"), digest(descriptor));
-  const fixture = await pointerFixture(root);
-  const { transactions } = fixture;
-  const lane = [
-    ...scope,
-    "--game-test-partition",
-    laneGame.partition,
-    "--host",
-    join(root, "second"),
-    "--table",
-    "refly-test-od-release-pointers",
-    "--region",
-    "us-east-1",
-  ];
-  const args = cli([
-    "activate",
-    ...lane,
-    "--expect-generation",
-    "0",
-    "--expect",
-    "b4",
-    "--to",
-    version,
-    "--fallback",
-    version,
-    "--actor",
-    "operator",
-    "--approval",
-    "test",
-    "--reason",
-    "rotate",
-  ]);
-  const current = () =>
-    JSON.parse(JSON.parse(transactions.at(-1)!).TransactItems[0].Put.Item.payload.S);
-  const next = join(root, "next");
-  const original = join(root, "original");
-  await documentHost(original);
-  await documentHost(next);
-  await host(next, "19.2.10");
-  const file = join(root, "pods.json");
-  const receipt = join(root, "image.txt");
-  const image = "sha256:" + digest("image");
-  const evidence = ["--readback", file, "--image", image, "--image-receipt", receipt];
-  const proof = async (fingerprint: string, generation: number, selected: string, other = {}) => {
-    const hostSha = digest(readFileSync(join(root, "shell", ".od-motion-host.json")));
-    writeFileSync(
-      receipt,
-      `OGSD gateway ${image}\n\nPlatform ${source}\n\nMotion ${source}\n\nHost SHA-256 ${hostSha}\n\nHost fingerprint ${fingerprint}\n`,
-    );
-    const pod = { ready: true, fingerprint, image, generation, version: selected };
-    await writeJson(file, {
-      partition: "test#" + laneGame.partition,
-      observedAt: new Date().toISOString(),
-      drained: true,
-      pods: [
-        { ...pod, uid: randomUUID() },
-        { ...pod, uid: randomUUID(), ...other },
-      ],
-    });
-  };
-  return {
-    ...fixture,
-    args,
-    lane,
-    cli,
-    version,
-    old,
-    current,
-    next,
-    original,
-    evidence,
-    proof,
-    receipt,
-    image,
-    store,
-  };
-}
-
-it("rotates OGSD hosts in both directions with two audited CAS writes each", async () => {
-  using temp = tempDirectory("ogsd-rotate-");
-  const root = temp.path;
-  await using fixture = await laneRotation(root);
-  const {
-    run,
-    transactions,
-    args,
-    lane,
-    cli,
-    version,
-    old,
-    current,
-    next,
-    original,
-    evidence,
-    proof,
-  } = fixture;
-  await run(args);
-  const probe = async (shellDir: string) => {
-    const reader = mountedReader("game", laneGame.partition, async () => current());
-    const gateway = createGateway({
-      ...laneOptions,
-      shellDir,
-      appStore: root,
-      appPointers: new Map([["game", reader]]),
-    });
-    const page = await gateway.request(ogsdOrigin + ogsdBase, { headers: { accept: "text/html" } });
-    return page.status;
-  };
-  const responses = () => Promise.all([probe(original), probe(next)]);
-  expect(await responses()).toEqual([200, 503]);
-  const fresh = JSON.parse(readFileSync(join(next, ".od-motion-host.json"), "utf8")).fingerprint;
-  const update = replaceOption(
-    replaceOption(args, "--expect", version),
-    "--expect-generation",
-    "1",
-  );
-  const rotate = replaceOption(replaceOption(update, "--to"), "--fallback");
-  const begin = [...rotate.with(1, "prepare-hosts"), "--next-host", next];
-  await run(begin);
-  expect(await responses()).toEqual([200, 200]);
-  expect(current()).toMatchObject({ hostFingerprint: [old, fresh], generation: 2 });
-  await expect(run(begin)).rejects.toMatchObject({ stderr: expect.stringContaining("changed") });
-  await expect(run(replaceOption(update, "--expect-generation", "2"))).rejects.toMatchObject({
-    stderr: expect.stringContaining("host transition"),
-  });
-  const finish = [
-    ...replaceOption(rotate.with(1, "finish-hosts"), "--expect-generation", "2"),
-    ...evidence,
-  ];
-  const shells = async (v: string) => {
-    for (const dir of ["shell", "second"]) await host(join(root, dir), v);
-  };
-  await shells("19.2.10");
-  await proof(fresh, 2, version, { version: old });
-  await expect(run(finish)).rejects.toMatchObject({ stderr: expect.stringContaining("readback") });
-  await proof(fresh, 2, version);
-  await run(finish);
-  expect(await responses()).toEqual([503, 200]);
-  expect(current()).toMatchObject({ hostFingerprint: [fresh], generation: 3 });
-  await run(
-    replaceOption(replaceOption(begin, "--expect-generation", "3"), "--next-host", original),
-  );
-  expect(await responses()).toEqual([200, 200]);
-  expect(current()).toMatchObject({ hostFingerprint: [fresh, old], generation: 4 });
-  await shells("19.2.9");
-  await proof(old, 4, version);
-  await run(replaceOption(finish, "--expect-generation", "4"));
-  expect(current()).toMatchObject({ hostFingerprint: [old], generation: 5, stable: version });
-  expect(await responses()).toEqual([200, 503]);
-  expect(transactions).toHaveLength(5);
-  expect(JSON.parse((await run(cli(["status", ...lane]))).stdout).audit).toHaveLength(5);
-}, 30_000);
-
-it("aborts OGSD preparation without changing a killed candidate rollout", async () => {
-  using temp = tempDirectory("ogsd-abort-");
-  await using fixture = await laneRotation(temp.path);
-  const { args, store, current, run, version, next, old, proof, evidence, receipt, image } =
-    fixture;
-  const releases = join(store, "releases");
-  const extra = async (label: string) => {
-    const graph = await writeArtifact(releases, {
-      ...body,
-      source: label.repeat(40),
-      manifest: { ...body.manifest, name: "game" },
-    });
-    writeFileSync(
-      join(store, "test-" + graph.version + ".sha256"),
-      digest(readFileSync(join(graph.artifactDir, "release.json"))),
-    );
-    return graph.version;
-  };
-  const selection = {
-    ...readState(initialPointer({ environment: "test", app: laneGame.partition })),
-    stable: version,
-    candidate: await extra("b"),
-    emergencyFallback: await extra("c"),
-    kill: true,
-    weight: 37,
-    rolloutId: "rollout",
-    rules: [{ kind: "internal" }, { kind: "country", countries: ["US"] }],
-    approval: "test",
-    hostFingerprint: [old],
-  };
-  const file = join(temp.path, "state.json");
-  await writeJson(file, selection);
-  const base = replaceOption(replaceOption(args, "--to"), "--fallback");
-  const set = [...replaceOption(base.with(1, "set-pointer"), "--expect"), "--pointer", file];
-  await run(set);
-  const start = replaceOption(base, "--expect", selection.emergencyFallback);
-  await run([
-    ...replaceOption(start.with(1, "prepare-hosts"), "--expect-generation", "1"),
-    "--next-host",
-    next,
-  ]);
-  expect(current()).toMatchObject({
-    ...selection,
-    hostFingerprint: [old, expect.any(String)],
-    generation: 2,
-  });
-  await expect(run(replaceOption(set, "--expect-generation", "2"))).rejects.toMatchObject({
-    stderr: expect.stringContaining("host transition"),
-  });
-  const finish = [
-    ...replaceOption(start.with(1, "finish-hosts"), "--expect-generation", "2"),
-    ...evidence,
-  ];
-  await proof(old, 2, selection.emergencyFallback);
-  const valid = readFileSync(receipt, "utf8");
-  for (const bad of [
-    valid.replace(image, "sha256:" + digest("wrong")),
-    valid.replace(old, digest("mismatch")),
-    valid.replace(/SHA-256 .+/, "SHA-256 " + digest("unrelated")),
-  ]) {
-    writeFileSync(receipt, bad);
-    await expect(run(finish)).rejects.toMatchObject({ stderr: expect.stringContaining("receipt") });
-  }
-  writeFileSync(receipt, valid.replaceAll("\n\n", "\r\n  \t\r\n"));
-  await run(finish);
-  expect(current()).toMatchObject({ ...selection, generation: 3 });
-}, 30_000);
 
 const now = Date.parse("2026-12-17T00:05:00.000Z");
 function readbackFixture(root: string) {

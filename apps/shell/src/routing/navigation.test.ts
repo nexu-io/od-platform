@@ -17,6 +17,7 @@ function setup(
   redirect?: (location: URL) => string | null,
   mount?: MotionMount,
   studio?: StudioApp,
+  ogsdGame = false,
 ) {
   let current = href;
   let popHandler: PopHandler | null = null;
@@ -70,7 +71,7 @@ function setup(
     guards,
     mount,
     studio,
-    ogsdGame: studio === studioGame.studio,
+    ogsdGame: ogsdGame || studio === studioGame.studio,
     products: mount ? ["motion"] : ["alpha", "beta", "game", "motion"],
     ...(redirect && { redirect }),
     goBack,
@@ -354,3 +355,31 @@ it.each([studioGame, studioMotion])(
     }
   },
 );
+it("replaces external Game bookmarks and routes studio paths within the mount", async () => {
+  const assign = vi.fn<Location["assign"]>();
+  const replace = vi.fn<Location["replace"]>();
+  vi.stubGlobal("location", { assign, replace });
+  try {
+    const { navigation, router } = setup(
+      "/studios/game",
+      "game",
+      1,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    for (const path of ["/studios/game/editor/abc", "/studios/game/explore"]) {
+      navigation.navigate(path, { replace: true });
+      await settled();
+      expect(router.navigate).toHaveBeenCalledWith(path);
+    }
+    const bookmark = "/explore?from=game#recent";
+    navigation.navigate(bookmark, { replace: true });
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(bookmark));
+    expect(assign).not.toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

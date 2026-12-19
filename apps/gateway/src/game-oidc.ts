@@ -9,6 +9,7 @@ import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isRecord, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import type { GatewayOptions } from "./app.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
+import { gameFileHeaders, gameFileResponse } from "./game-files.ts";
 import { gameInput } from "./game-oidc-input.ts";
 import { browserSessions } from "./game-oidc-cookies.ts";
 import { gameResponse, gameTarget } from "./game-oidc-routes.ts";
@@ -149,24 +150,31 @@ async function relay(
   send: Send,
   timeout: number,
   country: string | undefined,
+  storage: string | undefined,
 ) {
   const { method, headers } = request;
   const url = new URL(request.url);
-  const target = gameTarget(url, method);
+  const operation = gameTarget(url, method, headers.get("sec-fetch-dest"));
+  const target = typeof operation === "string" ? operation : operation?.target;
+  const file = typeof operation === "string" ? undefined : operation;
   if (!target || !isDesignTestHost(request)) return failure(404);
   if (headers.has("x-od-game-assertion") || headers.has("content-encoding")) return failure(400);
   const auth = target.startsWith("/auth/");
   const needsOwner = !auth || target === "/auth/me" || target === "/auth/session";
   const locale = target.startsWith("/cloud-api/games/locales/");
-  if (!locale && (needsOwner || method !== "GET")) {
+  const write = method !== "GET" && method !== "HEAD";
+  if (!locale && (needsOwner || write)) {
     const origin = headers.get("origin");
     const site = headers.get("sec-fetch-site");
-    if ((method !== "GET" || origin !== null) && origin !== gameOrigin) return failure(403);
+    if ((write || origin !== null) && origin !== gameOrigin) return failure(403);
     if (site !== null && site !== "same-origin") return failure(403);
   }
   const cookies = browserSessions(locale ? new Headers() : headers, auth, needsOwner);
   if (!cookies) return failure(400);
-  const anonymous = locale || allowsGuest(method, target, cookies, url.searchParams);
+  const anonymous =
+    locale ||
+    (file?.guest && !cookies.hasGame && !cookies.hasMotion) ||
+    allowsGuest(method, target, cookies, url.searchParams);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), timeout);
   const signal = AbortSignal.any([request.signal, deadline.signal]);
@@ -184,17 +192,18 @@ async function relay(
     const body = await gameInput(target, request, signal);
     if (body instanceof Response) return body;
     const forwarded = upstreamHeaders(anonymous ? "" : cookies.game, locale ? undefined : headers);
+    if (file) gameFileHeaders(headers, forwarded);
     if (target === "/cloud-api/games/runtime-config" && country && /^[A-Z]{2}$/u.test(country))
       forwarded.set("cf-ipcountry", country);
-    const result = await send(
-      new Request(upstream + target + url.search, {
-        method,
-        signal,
-        redirect: "manual",
-        headers: forwarded,
-        ...(body && { body, duplex: "half" }),
-      }),
-    );
+    const outbound = new Request(upstream + target + url.search, {
+      method,
+      signal,
+      redirect: "manual",
+      headers: forwarded,
+      ...(body && { body, duplex: "half" }),
+    });
+    if (file) return await gameFileResponse(send, outbound, file.type, storage);
+    const result = await send(outbound);
     return await gameResponse(result, target, anonymous ? url.searchParams : undefined);
   } catch {
     return failure(deadline.signal.aborted ? 504 : 502);
@@ -263,6 +272,7 @@ export function gameOidc(options: GatewayOptions, timeout: number) {
       options.fetch ?? fetchWithHost,
       timeout,
       gameCountry(c.env?.incoming, options.gameCloudflare),
+      options.shellHeaders?.gameStorageOrigin,
     );
     noteUpstreamResponse(c, result);
     return result;

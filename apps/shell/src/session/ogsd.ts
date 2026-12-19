@@ -27,7 +27,7 @@ import {
 import { studioDocumentPath } from "../routing/studio-path.ts";
 import { motionReturn } from "./mounted-session.ts";
 import { shellAssetBase } from "../registry.ts";
-import { changeKey, pending, optOut } from "./startup-session.ts";
+import { changeKey, pending, optOut, switchKey, switchRemaining } from "./startup-session.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { SessionChange } from "./sync.ts";
 import type { createSession } from "./session.ts";
@@ -66,6 +66,15 @@ export function gameReturn(destination: string, legacyTest = false) {
   return destination;
 }
 
+export function gameSwitchDelay() {
+  return switchRemaining(browserStorage("local"));
+}
+
+export function gameLoginSuppressed() {
+  const store = browserStorage("local");
+  return store.getItem(optOut) === "1" || !!store.getItem(pending) || switchRemaining(store) > 0;
+}
+
 export function notifyGameChange(change: SessionChange) {
   const store = browserStorage("local");
   if (change === "logout") store.setItem(optOut, "1");
@@ -94,10 +103,11 @@ export function bindGameDocument(
     if (blocked || (studio && session.recheckPendingLogout())) return;
     blocked = true;
     lifetime.abort();
+    session.dispose();
     location.reload();
   }
   session.subscribe(() => {
-    const { loading, account, pair } = session.snapshot();
+    const { loading, account, guestLogin, pair } = session.snapshot();
     if (studio) {
       const next =
         !loading && (gameGuest(account, pair) || (!pair && account.state === "signed-in"))
@@ -112,12 +122,13 @@ export function bindGameDocument(
     }
     if (loading || blocked || account.state === "unavailable") return;
     const next = owner(account);
-    if (scope !== undefined && scope !== next) invalidate();
+    if (scope !== undefined && scope !== next && !guestLogin) invalidate();
     scope = next;
   });
   window.addEventListener("storage", (event) => {
     if (
       event.key === changeKey ||
+      event.key === switchKey ||
       event.key === pending ||
       event.key === optOut ||
       event.key === null

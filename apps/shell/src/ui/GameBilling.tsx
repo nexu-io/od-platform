@@ -58,11 +58,12 @@ export function GameBilling({
   pricing: string | undefined;
 }) {
   const { t } = useShellLanguage();
-  const { openCampaignCheckout } = useShell();
+  const { openCampaignCheckout, session } = useShell();
+  const guestPricing = useSyncExternalStore(session.subscribe, game.guestPricing);
   const state = useSyncExternalStore(game.subscribe, game.snapshot);
   const [opening, setOpening] = useState(false);
   const [failure, setFailure] = useState<typeof state>();
-  const enabled = state.upgradeHandoffEnabled && pricing === gameSubscription;
+  const enabled = (guestPricing || state.upgradeHandoffEnabled) && pricing === gameSubscription;
   async function open() {
     setOpening(true);
     setFailure(undefined);

@@ -1,3 +1,5 @@
+import { shellCsp } from "../../apps/gateway/src/shell-csp.ts";
+import motionCsp from "../../registry/motion-csp.json" with { type: "json" };
 import { readFile } from "node:fs/promises";
 import { renderDocument } from "../../apps/gateway/src/document-startup.ts";
 import { separateGame } from "../../apps/gateway/src/ogsd.ts";
@@ -177,6 +179,20 @@ test("header Pricing keeps the mounted Game editor and chat deep link in the ori
   await expect(fixture).toHaveAttribute("data-mount", "original");
 });
 
+async function gameDocument(origin: string, prefix: string) {
+  const registry = separateGame(
+    { products: [{ name: "game", features: { platformGameFixture: true } }] },
+    { shellAssetPrefix: prefix, testOverlay: origin === overlayOrigin },
+  );
+  return renderDocument(
+    await readFile(new URL("../../apps/shell/dist/index.html", import.meta.url), "utf8"),
+    registry,
+    new URL(ogsdBase, origin),
+    compileRedirects({ sections: [] }, () => true, productBasePath),
+    undefined,
+  );
+}
+
 for (const [origin, prefix] of [
   [ogsdOrigin, motionMount.shellAssetPrefix],
   [overlayOrigin, motionMount.shellAssetPrefix],
@@ -189,17 +205,7 @@ for (const [origin, prefix] of [
     request,
   }) => {
     await context.setOffline(true);
-    const registry = separateGame(
-      { products: [{ name: "game", features: { platformGameFixture: true } }] },
-      { shellAssetPrefix: prefix, testOverlay: origin === overlayOrigin },
-    );
-    const document = await renderDocument(
-      await readFile(new URL("../../apps/shell/dist/index.html", import.meta.url), "utf8"),
-      registry,
-      new URL(ogsdBase, origin),
-      compileRedirects({ sections: [] }, () => true, productBasePath),
-      undefined,
-    );
+    const document = await gameDocument(origin, prefix);
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
@@ -335,3 +341,175 @@ for (const [action, entry, blocked] of [
     expect(context.pages()).toHaveLength(1);
   });
 }
+
+for (const flow of ["silent", "popup", "isolated popup"] as const) {
+  test(`mounted Game signs in via ${flow} without replacing the guest document`, async ({
+    context,
+    page,
+    request,
+  }) => {
+    await context.setOffline(true);
+    const document = await gameDocument(productionOrigin, productionGameShell);
+    let signedIn = false;
+    let attempts = 0;
+    let documents = 0;
+    let popups = 0;
+    let attemptId: string | null = null;
+    const isolated = flow === "isolated popup";
+    if (isolated) await page.clock.install();
+    await context.route("**/*", async (route) => {
+      const { origin, pathname, searchParams } = new URL(route.request().url());
+      if (isolated && origin === "https://identity.invalid")
+        return route.fulfill({
+          headers: { "Cross-Origin-Opener-Policy": "same-origin" },
+          contentType: "text/html",
+          body: "<title>Isolated login</title>",
+        });
+      if (origin !== productionOrigin) return route.abort();
+      if (isolated && pathname === "/auth/callback") {
+        signedIn = true;
+        return route.fulfill({ contentType: "text/html", body: "<title>Callback</title>" });
+      }
+      if (pathname === ogsdBase) {
+        documents++;
+        return route.fulfill({ contentType: "text/html", body: document!.html });
+      }
+      if (pathname.startsWith(productionGameShell + "/assets/"))
+        return route.fulfill({
+          response: await request.get(pathname.slice(productionGameShell.length)),
+        });
+      if (pathname === GAME_FIXTURE_MODULE)
+        return route.fulfill({
+          contentType: "text/javascript",
+          body: `export function mount(el, { bridge }) {
+            const button = document.createElement("button");
+            button.dataset.testid = "guest-action";
+            bridge.invoke("session@1", "getAccount").then(({ data }) => button.textContent = data.state);
+            button.onclick = async () => {
+              const result = await bridge.invoke("chrome@1", "requestSignIn", { popup: true });
+              if (result.ok && result.data.started)
+                button.textContent = (await bridge.invoke("session@1", "getAccount")).data.state;
+            };
+            el.append(button);
+            return { unmount() { button.remove(); } };
+          }`,
+        });
+      if (pathname === ogsdApi + "/account/summary")
+        return signedIn
+          ? route.fulfill({
+              json: {
+                authenticated: true,
+                user: { id: "user" },
+                activeWorkspace: { id: "team", name: "Studio", role: "owner" },
+              },
+            })
+          : route.fulfill({ status: 401, json: {} });
+      if (pathname === "/auth/login" && searchParams.get("prompt") === "none") {
+        attempts++;
+        expect(route.request().frame()).not.toBe(page.mainFrame());
+        expect(searchParams.get("hook_id")).toBe("silent_sync");
+        expect(searchParams.get("returnTo")).toBe("/auth/silent-complete");
+        signedIn = flow === "silent";
+        return route.fulfill({ status: 302, headers: { location: "/auth/silent-complete" } });
+      }
+      if (pathname === "/auth/silent-complete")
+        return route.fulfill({ contentType: "text/html", body: "Done" });
+      if (pathname === "/auth/login" && searchParams.get("popup") === "1") {
+        popups++;
+        if (isolated) {
+          attemptId = searchParams.get("popup_id");
+          return route.fulfill({
+            contentType: "text/html",
+            body: '<script>location.replace("https://identity.invalid/")</script>',
+          });
+        }
+        signedIn = true;
+        return route.fulfill({
+          contentType: "text/html",
+          body: `<script>
+          const attemptId = new URL(location.href).searchParams.get("popup_id");
+          opener.postMessage({type:"om:auth-popup-result", attemptId, ts:Date.now(), status:"success"}, location.origin);
+          window.close();
+        </script>`,
+        });
+      }
+      return route.abort();
+    });
+    const url = productionOrigin + ogsdBase;
+    await page.goto(url);
+    const action = page.getByTestId("guest-action");
+    if (flow !== "silent") {
+      await expect(action).toHaveText("signed-out");
+      const child = isolated && context.waitForEvent("page");
+      await action.click();
+      if (child) {
+        const popup = await child;
+        await expect(popup).toHaveTitle("Isolated login");
+        expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+        await page.bringToFront();
+        expect(await page.evaluate(() => window.document.hasFocus())).toBe(true);
+        await page.clock.runFor(1200);
+        await popup.goto(productionOrigin + "/auth/callback");
+        await storeValues(popup, "local", {
+          om_auth_popup_signal_v1: JSON.stringify({
+            type: "om:auth-popup-result",
+            attemptId,
+            ts: Date.now(),
+            status: "success",
+          }),
+        });
+        await popup.close();
+      }
+    }
+    await expect(action).toHaveText("signed-in");
+    await expect(page).toHaveURL(url);
+    expect(popups).toBe(flow === "silent" ? 0 : 1);
+    expect(documents).toBe(1);
+    expect(attempts).toBe(1);
+  });
+}
+
+test("mounted Motion reports an unknown top-level guide script in the same directory", async ({
+  page,
+  context,
+}) => {
+  const url = overlayOrigin + "/motion";
+  const unknown = motionCsp.guideFiles + "0".repeat(64);
+  const scripts = [
+    motionCsp.guideFiles + "5b10e3a479496b83da5c610e6d092af3e12ee0e4df48039019ab78db7448ee8f",
+    motionCsp.guideFiles + "0847bd737ad2976330ec3f6e456fbee0512ffa1519e1112f0a069662638b7c39",
+    unknown,
+  ];
+  const policy = shellCsp(false, overlayOrigin).policy;
+  await context.setOffline(true);
+  await page.route("**/*", (route) => {
+    if (route.request().url() === url)
+      return route.fulfill({
+        headers: { "Content-Security-Policy-Report-Only": policy },
+        contentType: "text/html",
+        body: "<body></body>",
+      });
+    return route.fulfill({
+      contentType: "text/javascript",
+      body: "document.body.dataset.ran = (document.body.dataset.ran || '') + '1'",
+    });
+  });
+  await page.goto(url);
+  await page.evaluate(async (sources) => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      const item = document.createElement("output");
+      item.textContent = [event.disposition, event.effectiveDirective, event.blockedURI].join(" ");
+      document.body.append(item);
+    });
+    for (const src of sources) {
+      await new Promise<void>((resolve) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.addEventListener("load", () => resolve(), { once: true });
+        document.head.append(script);
+      });
+    }
+  }, scripts);
+  await expect(page.locator("output")).toHaveText(["report script-src-elem " + unknown]);
+  await expect(page.locator("body")).toHaveAttribute("data-ran", "111");
+});

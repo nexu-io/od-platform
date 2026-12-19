@@ -205,18 +205,23 @@ production and sites with Studio disabled.
 
 ## Request ownership
 
-- `/healthz` and `/readyz` are gateway endpoints, including for probes with an
-  internal Host and no forwarded headers. Readiness returns 503 during drain.
-  Neither endpoint reports product health.
+- Direct probes use gateway `/healthz` without X-Forwarded-For. ALB and rollout
+  readiness stay on `/readyz`, which returns 503 during drain. With full-site
+  forwarding enabled, proxied requests for `/healthz` and `/motion/_shell/healthz`
+  go through the same Host and proxy chain checks as other OpenGame pages.
+  With forwarding disabled the gateway still serves liveness checks.
 - Motion owns the complete `/motion` segment, including `/motion/_svc`,
   `/motion/_shell`, and its versioned modules. Its only additional routes are
   `/.well-known/oauth-authorization-server/motion/_svc` and
   `/.well-known/oauth-protected-resource/motion/_svc/mcp`.
-- Game owns GET requests accepting HTML under the complete `/studios/game`
-  segment. Its independent asset prefix is `/studios/game/_shell`. Its API
+- Game owns HTML GETs for `/studios/game` and its `explore`, `editor/:id` and
+  `play/:slug` routes, using the [OGSD matcher](../registry/ogsd-game.ts).
+  Other canonical page requests, including `text-to-video`, `image-to-video`
+  and legacy `app` bookmarks, stay with the original OpenGame router.
+  The independent asset prefix is `/studios/game/_shell`. Its API
   uses the [method and resource table](../apps/gateway/src/game-oidc-routes.ts)
   with the [mounted restrictions](../apps/gateway/src/ogsd-api.ts).
-  The mount also allows GETs for raster images under `games/:id/play/`, including
+  The [file routes](game-mounted-api.md#mounted-file-reads) include GETs for raster images under `games/:id/play/`, including
   signed `~t/:token/` paths. As in [OGSD](ogsd-game-mount.md), images pinned
   with `.publication/:publicationId/` accept GET and HEAD.
   The upstream verifies play access. Unlisted
@@ -231,6 +236,15 @@ production and sites with Studio disabled.
   `GET /motion/_shell/game/api/game/account/billing`. A Motion session cookie
   is optional, but when supplied it must be valid and match the external
   account and workspace. The unprefixed path returns 404 in this mode.
+- On paired Game pages, header Pricing reserves a new tab, rechecks identity
+  and opens the original same-origin `/auth/upgrade-handoff`. Confirmed guests
+  skip billing reads and let OpenGame select the public Pricing destination.
+  If the browser blocks a guest tab the same handoff opens in place.
+  Signed-in users must also pass a fresh billing check. Their handoff binds the
+  external user and workspace. Expired sessions cannot fall back to guest mode.
+  The Studio return hint carries only the pathname and single safe navigation
+  values. OpenGame validates the return route. Blocked signed-in popups and
+  credit top-ups retain the local subscription fallback.
 - When Game starts with Motion disabled or Motion fails to start,
   `pairedGame` is false. Only this mode accepts `GET /api/game/account/billing`
   with the Game session alone. The shell keeps checkout and cross-product
@@ -240,8 +254,8 @@ production and sites with Studio disabled.
   the enabled entries in the signed delivery registry. Each mount has its own
   registry and release reader. A missing reader, bad service or bad signed
   graph makes that product unavailable. The forwarder needs no product keys.
-  Game validates the preview origin against `https://preview.open-design.ai`.
-  Upload tickets require the exact HTTPS origin in `OD_GAME_STORAGE_ORIGIN`.
+  Game validates the preview origin against `https://preview.open-design.app`.
+  Upload tickets and export redirects require the exact HTTPS origin in `OD_GAME_STORAGE_ORIGIN`.
 
 ## Proxy contract
 

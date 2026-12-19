@@ -168,6 +168,32 @@ const gameSettings: ShellRegistry = {
   ogsdGame: true,
 };
 
+it.each([true, false, undefined])(
+  "offers guest Pricing only on paired Game pages (%s)",
+  async (pairedGame) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => new Response(null, { status: 401 })),
+    );
+    const { shell, container, render, dispose } = setup("/studios/game", {
+      ...gameSettings,
+      ...(pairedGame !== undefined && { pairedGame }),
+    });
+    shell.storage.set("auth.silent-opt-out", "1");
+    try {
+      await shell.billing.getSummary();
+      await render();
+      const header = container.querySelector("header")!;
+      expect(header.textContent?.includes("Pricing")).toBe(pairedGame === true);
+      expect(header.textContent).not.toContain("Free plan");
+      expect(shell.billing.game?.snapshot().upgradeHandoffEnabled).toBe(false);
+    } finally {
+      shell.storage.remove("auth.silent-opt-out");
+      await dispose();
+    }
+  },
+);
+
 it.each([
   { pairedGame: true, enabled: true, show: true },
   { pairedGame: false, enabled: true, show: false },

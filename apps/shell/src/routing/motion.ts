@@ -25,17 +25,16 @@ export function motionPath(pathname: string, mount: Pick<MotionMount, "mountBase
   return within(pathname, mount.mountBase);
 }
 
-export function motionGuestPage({
-  pathname,
-  search,
-  hash,
-}: Pick<URL, "pathname" | "search" | "hash">) {
+export function motionGuestPage(
+  { pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">,
+  studio = true,
+) {
   const path = pathname.replace(/\/$/u, "");
-  const { mountBase } = studioMotion;
+  const { mountBase } = studio ? studioMotion : motionMount;
   if (path !== mountBase && path !== mountBase + "/assets") return false;
   const query = new URLSearchParams(search);
   const templates = query.getAll("templates");
-  const library = path === mountBase && templates.length === 1 && templates[0] === "1";
+  const library = studio && path === mountBase && templates.length === 1 && templates[0] === "1";
   if (!library && templates.length) return false;
   const cards = query.getAll("template");
   if (

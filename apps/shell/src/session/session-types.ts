@@ -1,4 +1,9 @@
-import type { BillingSummary, SessionAccount, TrackEvent } from "@opendesignai/contracts";
+import type {
+  AuthFailureOutcome,
+  BillingSummary,
+  SessionAccount,
+  TrackEvent,
+} from "@opendesignai/contracts";
 import type { MotionMount } from "../../../../registry/shell-mount.ts";
 import type { StudioApp } from "../../../../registry/studio.ts";
 import type { DesktopHost } from "../desktop/host.ts";
@@ -48,9 +53,18 @@ export type ReadSummary = (
 ) => Promise<SessionSummary>;
 
 export type SessionView = AccountSummary & {
+  guestLogin?: boolean;
   pair?: PairState | undefined;
   loading: boolean;
   busy: boolean;
   message: string;
   hasDraft: boolean;
+};
+
+export type SessionRead = {
+  controller: AbortController;
+  promise: Promise<SessionAccount>;
+  forced: boolean;
+  initialSilent?: { generation: string | undefined };
+  recovery?: Promise<AuthFailureOutcome>;
 };

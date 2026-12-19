@@ -17,7 +17,9 @@ import {
 import { getRequestListener } from "@hono/node-server";
 import { observeRequest } from "./request-observation.ts";
 import { createGateway } from "./app.ts";
-import { readMotionMount } from "./env.ts";
+import { readMotionMount, readProductionSite } from "./env.ts";
+import { siteMount } from "./production-route.ts";
+import { overlay } from "../../../registry/game-test-overlay.ts";
 
 const origin = "https://lane.example";
 const mount = {
@@ -28,6 +30,7 @@ const mount = {
   gameService: "http://game.internal",
 };
 const svc = origin + mount.servicePrefix;
+const mediaPaths = ["/api/templates/builtin_1/poster", "/api/templates/Clip-9/preview"];
 const shell = origin + mount.shellAssetPrefix;
 const motion = "http://motion.internal";
 const registry = {
@@ -338,6 +341,8 @@ it.each([
     expect((await app.request(svc + "/motion-api/projects", { method, headers })).status).toBe(
       status,
     );
+  for (const path of mediaPaths)
+    expect((await app.request(svc + path, { headers })).status).toBe(status);
   expect(send.mock.calls.every(([req]) => req.url.endsWith("/auth/me"))).toBe(true);
 });
 
@@ -885,7 +890,7 @@ it("pins every silent login to exactly one completion URL", async () => {
   }
 });
 
-it("forwards only public catalog and health reads without a session or credentials", async () => {
+it("forwards only public runtime, catalog and health reads without a session or credentials", async () => {
   const send = vi.fn<(request: Request) => Promise<Response>>(
     async (request: Request) =>
       new Response(null, {
@@ -895,34 +900,251 @@ it("forwards only public catalog and health reads without a session or credentia
   );
   const app = createGateway({ ...options, fetch: send });
   for (const path of [
+    "/api/motion/runtime-config",
+    ...mediaPaths,
     "/motion-api/template-catalog?covered=true&limit=6",
     "/api/template-catalog",
     "/api/health",
     "/motion-api/health",
   ]) {
     for (const method of ["GET", "HEAD"]) {
+      for (const credentials of [
+        undefined,
+        {
+          origin,
+          cookie: mediaPaths.includes(path) ? "omm_session=orphan" : cookies,
+          authorization: "Bearer ignored",
+          "x-workspace-id": "other",
+        },
+      ]) {
+        const response = await app.request(svc + path, {
+          method,
+          ...(credentials && { headers: credentials }),
+        });
+        expect(response.status).toBe(path === "/motion-api/health" ? 503 : 200);
+        expect(response.headers.has("set-cookie")).toBe(false);
+        const forwarded = send.mock.lastCall?.[0];
+        expect(forwarded?.url).toBe(motion + path);
+        expect(forwarded?.method).toBe(method);
+        for (const name of ["cookie", "authorization", "x-workspace-id"])
+          expect(forwarded?.headers.has(name)).toBe(false);
+      }
+    }
+  }
+  expect(send).toHaveBeenCalledTimes(28);
+});
+
+const mediaOrigin = "https://media.example";
+
+it.each(mediaPaths)("retains pre-guest paired session behavior on %s", async (path) => {
+  for (const method of ["GET", "HEAD"]) {
+    const calls: Request[] = [];
+    const target = "https://legacy.example/file?opaque=a%2Fb+z";
+    const app = createGateway({
+      ...options,
+      fetch: async (req) => {
+        calls.push(req);
+        if (req.url.endsWith("/auth/me")) return Response.json(identity());
+        return new Response(null, {
+          status: 302,
+          headers: { location: target, "set-cookie": "omm_session=new; Path=/" },
+        });
+      },
+    });
+    const response = await app.request(svc + path, {
+      method,
+      headers: {
+        ...headers,
+        authorization: "Bearer ignored",
+        "x-workspace-id": "other",
+        range: "bytes=1-8",
+      },
+    });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location") === target).toBe(true);
+    expect(response.headers.getSetCookie()).toEqual([
+      "omm_session=new; Secure; HttpOnly; SameSite=Lax; Path=/motion",
+    ]);
+    expect(calls.map((req) => [req.url, req.headers.get("cookie")])).toEqual([
+      [mount.gameService + "/auth/me", "om_session=first"],
+      [motion + "/auth/me", "omm_session=second; omm_oidc_intent=choice"],
+      [motion + path, "omm_session=second; omm_oidc_intent=choice"],
+    ]);
+    expect(calls[2]?.method).toBe(method);
+    expect(calls[2]?.headers.get("range")).toBe("bytes=1-8");
+    expect(calls[2]?.headers.has("authorization")).toBe(false);
+    expect(calls[2]?.headers.has("x-workspace-id")).toBe(false);
+  }
+});
+
+it.each(mediaPaths)("forwards only approved guest media redirects on %s", async (path) => {
+  for (const method of ["GET", "HEAD"]) {
+    const target = mediaOrigin + "/file?opaque=a%2Fb+z&v=1";
+    const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
+      if (req.url.endsWith("/auth/me")) return Response.json({}, { status: 401 });
+      return new Response(null, {
+        status: 302,
+        headers: { location: target, "set-cookie": "omm_session=unexpected" },
+      });
+    });
+    const app = createGateway({
+      ...options,
+      mount: { ...mount, motionMediaOrigins: [mediaOrigin] },
+      fetch: send,
+    });
+    for (const cookie of ["", cookies]) {
       const response = await app.request(svc + path, {
         method,
-        ...(method === "HEAD" && {
-          headers: { ...headers, authorization: "Bearer ignored", "x-workspace-id": "other" },
-        }),
+        headers: { origin, cookie, authorization: "Bearer ignored", "x-workspace-id": "other" },
       });
-      expect(response.status).toBe(path === "/motion-api/health" ? 503 : 200);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location") === target).toBe(true);
       expect(response.headers.has("set-cookie")).toBe(false);
+      expect(response.headers.get("cache-control")).toContain("no-store");
       const forwarded = send.mock.lastCall?.[0];
       expect(forwarded?.url).toBe(motion + path);
-      expect(forwarded?.method).toBe(method);
       for (const name of ["cookie", "authorization", "x-workspace-id"])
         expect(forwarded?.headers.has(name)).toBe(false);
     }
+    expect(send).toHaveBeenCalledTimes(3);
   }
-  expect(send).toHaveBeenCalledTimes(8);
+});
+
+it("isolates Test media from production and fails closed without a valid production origin", () => {
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  vi.stubEnv("OD_PROD_MOTION_MOUNT", "1");
+  vi.stubEnv("OD_PROD_PROXY_CHAIN", "127.0.0.1/32");
+  for (const setting of [
+    undefined,
+    "",
+    "http://media.example",
+    "https://*.example",
+    mediaOrigin + "/path",
+    mediaOrigin + ",invalid",
+    mediaOrigin + ",https://-cdn.example",
+    mediaOrigin + ",https://cdn-.example",
+    mediaOrigin + ",https://" + "a".repeat(64) + ".example",
+    mediaOrigin + ",https://" + ("a".repeat(63) + ".").repeat(3) + "b".repeat(62),
+    overlay.motionStorage,
+  ]) {
+    vi.stubEnv("OD_MOTION_MEDIA_ORIGINS", setting);
+    expect(siteMount(readProductionSite()!).motionMediaOrigins ?? []).toEqual([]);
+  }
+  const cdn = "https://" + "a".repeat(63) + ".cdn-edge.example:8443";
+  vi.stubEnv("OD_MOTION_MEDIA_ORIGINS", mediaOrigin + "," + cdn);
+  const site = readProductionSite()!;
+  expect(siteMount(site).motionMediaOrigins).toEqual([mediaOrigin, cdn]);
+  expect(siteMount({ ...site, test: true }).motionMediaOrigins).toEqual([overlay.motionStorage]);
+});
+
+it("rejects guest redirects with missing configuration or an unapproved authority", async () => {
+  for (const location of [
+    "https://media.example.evil.example/object",
+    "https://evil.example@media.example/object",
+    "https://media.example@evil.example/object",
+    "https://media.example:444/object",
+    "https://media.example./object",
+    "https://media.example/object, https://evil.example/",
+    "http://media.example/object",
+    "//media.example/object",
+    "/object",
+    "https://media.example\\@evil.example/",
+    "https:media.example/object",
+    "invalid",
+  ]) {
+    const app = createGateway({
+      ...options,
+      mount: { ...mount, motionMediaOrigins: [mediaOrigin] },
+      fetch: async () => new Response(null, { status: 302, headers: { location } }),
+    });
+    const response = await app.request(svc + mediaPaths[0]);
+    expect(response.status).toBe(502);
+    expect(response.headers.has("location")).toBe(false);
+  }
+  const app = createGateway({ ...options, fetch: async () => Response.redirect(mediaOrigin) });
+  expect((await app.request(svc + mediaPaths[0])).status).toBe(502);
+});
+
+it.each([
+  "/api/motion/runtime-config",
+  "/api/templates/demo/poster",
+  "/api/templates/demo/preview",
+])("rejects redirects and Location headers on public reads of %s", async (path) => {
+  for (const method of ["GET", "HEAD"]) {
+    for (const [status, location] of [
+      [302, "https://storage.example/object"],
+      [302, undefined],
+      [307, mediaOrigin + "/object"],
+      [200, mediaOrigin + "/object"],
+      [307, "/api/templates/other/poster"],
+      [300, undefined],
+      [304, undefined],
+      [399, undefined],
+      [200, "https://storage.example/object"],
+      [200, ""],
+    ] as const) {
+      const send = vi.fn<() => Promise<Response>>(async () => {
+        const responseHeaders = new Headers({ "set-cookie": "omm_session=unexpected" });
+        if (location !== undefined) responseHeaders.set("location", location);
+        return new Response(status === 304 ? null : "private upstream response", {
+          status,
+          headers: responseHeaders,
+        });
+      });
+      const app = createGateway({
+        ...options,
+        mount: { ...mount, motionMediaOrigins: [mediaOrigin] },
+        fetch: send,
+      });
+      const response = await app.request(svc + path, { method });
+      expect(send).toHaveBeenCalledOnce();
+      expect(response.status).toBe(502);
+      expect(response.headers.has("location")).toBe(false);
+      expect(response.headers.has("set-cookie")).toBe(false);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(await response.text()).not.toContain("private upstream response");
+    }
+  }
+});
+
+it("never redirects public runtime configuration to a media origin", async () => {
+  const app = createGateway({
+    ...options,
+    mount: { ...mount, motionMediaOrigins: [mediaOrigin] },
+    fetch: async () => Response.redirect(mediaOrigin),
+  });
+  expect((await app.request(svc + "/api/motion/runtime-config")).status).toBe(502);
 });
 
 it("keeps catalog writes, private reads and lookalike paths behind the session check", async () => {
   const send = vi.fn<(request: Request) => Promise<Response>>(async () => new Response());
   const app = createGateway({ ...options, fetch: send });
   for (const [method, path] of [
+    ["POST", "/api/templates/demo/poster"],
+    ["PATCH", "/api/templates/demo/preview"],
+    ["GET", "/api/Motion/runtime-config"],
+    ["GET", "/api/motion/Runtime-Config"],
+    ["GET", "/api/Templates/demo/poster"],
+    ["GET", "/api/templates/demo/Poster"],
+    ["HEAD", "/api/templates/demo/PREVIEW"],
+    ["GET", "/api/templates/demo/poster/"],
+    ["GET", "/api/templates/demo/source/preview"],
+    ["GET", "/api/templates/demo/preview/extra"],
+    ["GET", "/api/templates/%64emo/preview"],
+    ["GET", "/api/templates/" + "x".repeat(129) + "/poster"],
+    ["GET", "/api/templates/demo"],
+    ["GET", "/api/projects/demo/preview"],
+    ["GET", "/motion-api/templates/demo/preview"],
+    ["POST", "/motion-api/phase1/call"],
+    ["POST", "/api/motion/runtime-config"],
+    ["PUT", "/api/motion/runtime-config"],
+    ["DELETE", "/api/motion/runtime-config"],
+    ["GET", "/api/motion/runtime-config/"],
+    ["GET", "/api/motion/runtime-config/private"],
+    ["GET", "/api/motion/%72untime-config"],
+    ["GET", "/motion-api/project/status?view=summary"],
+    ["GET", "/motion-api/assets"],
+    ["GET", "/motion-api/account/summary"],
     ["POST", "/motion-api/template-catalog"],
     ["PUT", "/api/health"],
     ["DELETE", "/api/template-catalog"],

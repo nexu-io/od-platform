@@ -1,7 +1,7 @@
 import { testServices } from "./rehearsal.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
-import { ogsdApi, ogsdBase, ogsdDual } from "../../../registry/ogsd-game.ts";
+import { gameStudioPath, ogsdApi, ogsdBase, ogsdDual } from "../../../registry/ogsd-game.ts";
 import {
   productionGameShell,
   productionOrigin,
@@ -22,17 +22,31 @@ const productionMount = {
 };
 
 export function siteMount(site: ProductionSite) {
-  if (!site.test) return productionMount;
+  if (!site.test)
+    return {
+      ...productionMount,
+      ...(site.motionMediaOrigins && { motionMediaOrigins: site.motionMediaOrigins }),
+    };
   const target = testServices(site.testTarget);
-  return { ...productionMount, exitOrigin: target.origin, gameService: target.service };
+  return {
+    ...productionMount,
+    exitOrigin: target.origin,
+    gameService: target.service,
+    motionMediaOrigins: [target.motionStorage],
+  };
 }
 
-function owner(path: string, site: ProductionSite) {
+function owner(path: string, site: ProductionSite, forwarded: boolean) {
+  if (
+    forwarded &&
+    (path === "/healthz" || (site.motion && path === motionMount.shellAssetPrefix + "/healthz"))
+  )
+    return "game-original";
   if (path === "/healthz" || path === "/readyz") return "probe";
   if (site.game) {
     if (path === productionGameShell || path.startsWith(productionGameShell + "/"))
       return "game-shell";
-    if (productionStudio(path)) return "game-document";
+    if (productionStudio(path)) return gameStudioPath(path) ? "game-document" : "game-original";
     if (path === ogsdApi || path.startsWith(ogsdApi + "/")) return "game-api";
     if (site.motion && (path === ogsdDual || path.startsWith(ogsdDual + "/")))
       return path.startsWith(ogsdDual + ogsdApi + "/") ? "game-paired" : "missing";
@@ -57,7 +71,8 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
     ...(site.motion ? [motionMount.mountBase] : []),
     ...(site.game ? [ogsdApi, ogsdBase] : []),
   ];
-  const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site));
+  const forwarded = site.forward && !upgrade && Boolean(request.headers["x-forwarded-for"]);
+  const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site, forwarded));
   if (route === "probe" || route === "invalid" || route === "too-long") return route;
   if (
     request.headers.host !== new URL(siteMount(site).exitOrigin).host ||
@@ -65,8 +80,9 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
   )
     return "invalid";
   if (
-    route === "game-document" &&
-    (upgrade || request.method !== "GET" || !acceptsHtml(request.headers.accept))
+    route === "game-original" ||
+    (route === "game-document" &&
+      (upgrade || request.method !== "GET" || !acceptsHtml(request.headers.accept)))
   )
     return "upstream";
   return route;

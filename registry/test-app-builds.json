@@ -8,7 +8,7 @@
   },
   "game": {
     "repository": "nexu-io/opengame",
-    "branch": "pilot/mfe",
+    "branch": "main",
     "publisher": "refly-test-od-game-artifact-publisher",
     "smBranch": "feat/site-merge-1222"
   }

@@ -33,10 +33,10 @@ export function MountedFrame() {
   if (ready || (studio === GAME_PRODUCT && !mount && gameGuest(account, pair)))
     return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
   if (
-    mount?.studio &&
-    pair === "motion_signed_out" &&
+    mount &&
+    pair === (mount.studio ? "motion_signed_out" : "game_signed_out") &&
     account.state === "signed-out" &&
-    motionGuestPage(current)
+    motionGuestPage(current, Boolean(mount.studio))
   )
     return <Frame key="guest" />;
   if (pair === "previous_account_project" && mount)

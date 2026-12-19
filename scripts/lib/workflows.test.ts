@@ -360,7 +360,8 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(build).toContain('node "packages/$APP/build/install-hosted.mjs"');
   expect(build).toContain('npm run "build:$APP:hosted"');
   expect(build).toContain("include-hidden-files: true");
-  const { motion } = JSON.parse(readFileSync("registry/test-app-builds.json", "utf8"));
+  const { game, motion } = JSON.parse(readFileSync("registry/test-app-builds.json", "utf8"));
+  expect(game).toMatchObject({ repository: "nexu-io/opengame", branch: "main" });
   expect(motion).toMatchObject({ repository: "nexu-io/openmotion", branch: "pilot/mfe" });
   expect(build).toMatch(
     /if \[\[ "\$APP" == motion \]\]; then[^]*npm ci[^]*npm run build:motion[^]*npm run test:motion[^]*pnpm install --frozen-lockfile[^]*compose:motion --motion-dir product --mode distribution --source "\$SOURCE"[^]*--artifact product\/packages\/motion\/out\/hosted\/dist/,
@@ -403,49 +404,52 @@ it("isolates the OGSD build from standard publication, fixed Test and registrati
 });
 
 it.each([
-  ["motion", "openmotion", "feat/site-merge-motion-origin"],
-  ["game", "opengame", "feat/site-merge-1222"],
-])("restricts %s to its exact Test branch tip on both runners", (app, repository, branch) => {
-  using tmp = tempDirectory("test-app-admission-");
-  const source = "b".repeat(40);
-  const record = (name: string, sha = source) => `${sha}\trefs/heads/${name}\n`;
-  const run = (ref: string, expected: string, records = record(expected)) => {
-    writeFileSync(
-      join(tmp.path, "git"),
-      `#!/bin/bash
+  ["motion", "openmotion", "feat/site-merge-motion-origin", "pilot/mfe"],
+  ["game", "opengame", "feat/site-merge-1222", "main"],
+])(
+  "restricts %s to its exact Test branch tip on both runners",
+  (app, repository, branch, regular) => {
+    using tmp = tempDirectory("test-app-admission-");
+    const source = "b".repeat(40);
+    const record = (name: string, sha = source) => `${sha}\trefs/heads/${name}\n`;
+    const run = (ref: string, expected: string, records = record(expected)) => {
+      writeFileSync(
+        join(tmp.path, "git"),
+        `#!/bin/bash
 [[ "$*" == "ls-remote --exit-code https://github.com/nexu-io/${repository}.git refs/heads/${expected}" ]] || exit 1
 printf '%s' "$RECORDS"
 `,
-      { mode: 0o755 },
-    );
-    return spawnSync("bash", ["scripts/lib/test-app-source.sh"], {
-      env: {
-        PATH: tmp.path + ":/usr/bin:/bin",
-        GITHUB_REF: "refs/heads/" + ref,
-        RECORDS: records,
-        APP: app,
-        SOURCE: source,
-        GITHUB_OUTPUT: join(tmp.path, "output"),
-      },
-    }).status;
-  };
-  const sm = "feat/site-merge-1222";
-  expect(run("main", branch)).not.toBe(0);
-  expect(run(sm, "pilot/mfe")).not.toBe(0);
-  expect(run("feat/site-merge-other", branch)).not.toBe(0);
-  for (const [ref, expected] of [
-    ["main", "pilot/mfe"],
-    [sm, branch],
-  ] as const) {
-    const exact = record(expected);
-    const suffix = record("other/refs/heads/" + expected);
-    expect(run(ref, expected, exact)).toBe(0);
-    expect(run(ref, expected, suffix)).not.toBe(0);
-    expect(run(ref, expected, "")).not.toBe(0);
-    expect(run(ref, expected, suffix + exact)).toBe(0);
-    expect(run(ref, expected, exact + exact)).not.toBe(0);
-    expect(run(ref, expected, record(expected, "a".repeat(40)))).not.toBe(0);
-  }
-  const workflow = readFileSync(join(WORKFLOWS, "build-test-app.yml"), "utf8");
-  expect(workflow.match(/run: bash scripts\/lib\/test-app-source\.sh/g)).toHaveLength(2);
-});
+        { mode: 0o755 },
+      );
+      return spawnSync("bash", ["scripts/lib/test-app-source.sh"], {
+        env: {
+          PATH: tmp.path + ":/usr/bin:/bin",
+          GITHUB_REF: "refs/heads/" + ref,
+          RECORDS: records,
+          APP: app,
+          SOURCE: source,
+          GITHUB_OUTPUT: join(tmp.path, "output"),
+        },
+      }).status;
+    };
+    const sm = "feat/site-merge-1222";
+    expect(run("main", branch)).not.toBe(0);
+    expect(run(sm, regular)).not.toBe(0);
+    expect(run("feat/site-merge-other", branch)).not.toBe(0);
+    for (const [ref, expected] of [
+      ["main", regular],
+      [sm, branch],
+    ] as const) {
+      const exact = record(expected);
+      const suffix = record("other/refs/heads/" + expected);
+      expect(run(ref, expected, exact)).toBe(0);
+      expect(run(ref, expected, suffix)).not.toBe(0);
+      expect(run(ref, expected, "")).not.toBe(0);
+      expect(run(ref, expected, suffix + exact)).toBe(0);
+      expect(run(ref, expected, exact + exact)).not.toBe(0);
+      expect(run(ref, expected, record(expected, "a".repeat(40)))).not.toBe(0);
+    }
+    const workflow = readFileSync(join(WORKFLOWS, "build-test-app.yml"), "utf8");
+    expect(workflow.match(/run: bash scripts\/lib\/test-app-source\.sh/g)).toHaveLength(2);
+  },
+);

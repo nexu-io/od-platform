@@ -10,6 +10,7 @@ export type AccountSummary = {
   billingInterval?: string | undefined;
   workspaces: { id: string; name: string }[];
   appUserId?: string | undefined;
+  externalWorkspaceId?: string | undefined;
   upgradeHandoff?: boolean | undefined;
   dev?: boolean | undefined;
 };
@@ -82,6 +83,12 @@ function readSummary(raw: unknown): AccountSummary {
     billing: billingSummary(raw.billing),
     workspaces: [...workspaces].map(([id, name]) => ({ id, name })),
     ...(typeof user.appUserId === "string" && user.appUserId && { appUserId: user.appUserId }),
+    externalWorkspaceId:
+      account.workspace &&
+      isPlainObject(activeWorkspace) &&
+      typeof activeWorkspace.externalWorkspaceId === "string"
+        ? activeWorkspace.externalWorkspaceId
+        : undefined,
     upgradeHandoff:
       typeof raw.upgradeHandoffEnabled === "boolean" ? raw.upgradeHandoffEnabled : undefined,
     dev: raw.authMode === "dev",

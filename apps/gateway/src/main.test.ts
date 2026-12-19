@@ -15,7 +15,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readShellHeaders, readVisitorConsentSettings } from "./env.ts";
+import { readShutdownSettings, readShellHeaders, readVisitorConsentSettings } from "./env.ts";
 
 const main = fileURLToPath(new URL("main.ts", import.meta.url));
 
@@ -95,6 +95,34 @@ it.each(["0", "100.5", "2147483648"])(
     expect(run.stderr).toContain("OD_SHUTDOWN_TIMEOUT_MS must be an integer");
   },
 );
+
+describe("gateway shutdown budget", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("preserves immediate close and existing deadlines without a delay", () => {
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", undefined);
+    vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", undefined);
+    expect(readShutdownSettings()).toEqual({ delay: 0, timeout: 25_000 });
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", "0");
+    vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", "90000");
+    expect(readShutdownSettings()).toEqual({ delay: 0, timeout: 90_000 });
+  });
+  it.each(["", "-1", "10.5", " 1000", "1e4", "00", "100000"])("rejects delay %j", (value) => {
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", value);
+    expect(readShutdownSettings).toThrow("OD_SHUTDOWN_DELAY_MS");
+  });
+  it("reserves time for preStop and exit and rejects excess before listening", async () => {
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", "25000");
+    vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", "60000");
+    expect(readShutdownSettings()).toEqual({ delay: 25_000, timeout: 60_000 });
+    const run = await startGateway({
+      OD_SHUTDOWN_DELAY_MS: "25001",
+      OD_SHUTDOWN_TIMEOUT_MS: "60000",
+    });
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("must not exceed 85000");
+  });
+});
 
 describe("gateway startup: shell headers", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -209,10 +237,15 @@ interface DrainGateway {
   requestStarted: Promise<ServerResponse>;
 }
 
-async function withDrainGateway(run: (gateway: DrainGateway) => Promise<void>) {
+async function withDrainGateway(
+  run: (gateway: DrainGateway) => Promise<void>,
+  settings: NodeJS.ProcessEnv = {},
+) {
   const requestStarted = Promise.withResolvers<ServerResponse>();
-  const upstream = createHttpServer((_request, response) => {
-    requestStarted.resolve(response);
+  const upstream = createHttpServer((request, response) => {
+    if (request.url === "/api/motion/new") response.end("served while unready");
+    else if (request.url === "/api/motion/stream") response.write("partial");
+    else requestStarted.resolve(response);
   }).listen(0, "127.0.0.1");
   await once(upstream, "listening");
   const port = await freePort();
@@ -222,7 +255,12 @@ async function withDrainGateway(run: (gateway: DrainGateway) => Promise<void>) {
   await writeFile(path, JSON.stringify({ products: [{ name: "motion", serviceUrl }] }));
 
   const child = spawn(process.execPath, [main], {
-    env: { PORT: String(port), OD_REGISTRY_PATH: path, OD_SHUTDOWN_TIMEOUT_MS: "5000" },
+    env: {
+      PORT: String(port),
+      OD_REGISTRY_PATH: path,
+      OD_SHUTDOWN_TIMEOUT_MS: "5000",
+      ...settings,
+    },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exited = once(child, "exit");
@@ -237,6 +275,59 @@ async function withDrainGateway(run: (gateway: DrainGateway) => Promise<void>) {
     await rm(tmp, { recursive: true, force: true });
   }
 }
+
+it("serves new work while unready, then drains existing requests and forces overdue streams closed", async () => {
+  const delayMs = 600;
+  const timeout = 600;
+  await withDrainGateway(
+    async ({ port, child, exited, requestStarted }) => {
+      const origin = "http://127.0.0.1:" + port;
+      async function receive(path: string) {
+        const req = get(origin + path, { agent: false });
+        const [response] = (await once(req, "response")) as [IncomingMessage];
+        return response;
+      }
+      const pending = receive("/api/motion/projects");
+      const upstream = await requestStarted;
+      const probe = async () => {
+        const response = await receive("/readyz");
+        await text(response);
+        return response.statusCode;
+      };
+      expect(await probe()).toBe(200);
+      const started = performance.now();
+      child.kill("SIGTERM");
+      await vi.waitFor(async () => expect(await probe()).toBe(503), { timeout: 400 });
+      const health = await receive("/healthz");
+      expect(health.statusCode).toBe(200);
+      await text(health);
+      const fresh = await receive("/api/motion/new");
+      expect(fresh.statusCode).toBe(200);
+      expect(await text(fresh)).toBe("served while unready");
+      const stream = await receive("/api/motion/stream");
+      expect(stream.statusCode).toBe(200);
+      const interrupted = text(stream).catch((error: unknown) => error);
+      await delay(200);
+      child.kill("SIGTERM");
+      await vi.waitFor(
+        async () => {
+          await expect(probe()).rejects.toMatchObject({ code: "ECONNREFUSED" });
+        },
+        { timeout: delayMs + 300 },
+      );
+      expect(performance.now() - started).toBeGreaterThanOrEqual(delayMs - 50);
+      upstream.end("finished during drain");
+      expect(await text(await pending)).toBe("finished during drain");
+      expect(await interrupted).toMatchObject({ code: "ECONNRESET" });
+      expect(stream.complete).toBe(false);
+      await expect(exited).resolves.toEqual([0, null]);
+      const elapsed = performance.now() - started;
+      expect(elapsed).toBeGreaterThanOrEqual(delayMs + timeout - 50);
+      expect(elapsed).toBeLessThan(delayMs + timeout + 1_000);
+    },
+    { OD_SHUTDOWN_DELAY_MS: String(delayMs), OD_SHUTDOWN_TIMEOUT_MS: String(timeout) },
+  );
+}, 10_000);
 
 it("closes a keep-alive connection as soon as its in-flight response completes on SIGTERM", async () => {
   await withDrainGateway(async ({ port, child, exited, requestStarted }) => {
