@@ -1288,7 +1288,7 @@ it.each([studioGame, studioMotion])(
     expect(send.mock.lastCall![0].url).not.toContain(attempt);
     const marker = first.headers["set-cookie"]![0]!;
     expect(marker).toContain(
-      "Path=" + auth + "/callback; Max-Age=180; HttpOnly; Secure; SameSite=Lax",
+      "Path=" + auth + "/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
     );
     const pair = marker.split(";")[0]!;
     const callback = auth + "/callback?state=";

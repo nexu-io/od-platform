@@ -228,11 +228,6 @@ it("rechecks the Game session on a Motion return and retries network failures in
   expect(f.assigned[0]).toContain(studioGame.services.auth + "/legacy-handoff/start?");
   first.dispose();
   history.replaceState(null, "", legacyReturn(f));
-  history.replaceState(null, "", legacyReturn(f) + "&error=network");
-  const error = f.open();
-  expect((await error.getAccount()).state).toBe("unavailable");
-  expect(location.search).not.toContain("error");
-  error.dispose();
   f.fail(studioGame.services.product + "/account/summary");
   const back = f.open();
   expect((await back.getAccount()).state).toBe("unavailable");
@@ -254,7 +249,7 @@ it("rechecks the Game session on a Motion return and retries network failures in
     location.origin + studioMotion.home + "editor?x=1#project/7",
   );
 });
-it.each(["retry", "peer"])(
+it.each(["retry", "peer", "legacy"])(
   "offers an in-place retry on the original project for an ambiguous top-level response (%s)",
   async (kind) => {
     vi.useFakeTimers();
@@ -266,27 +261,33 @@ it.each(["retry", "peer"])(
     land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
     await tick();
     first.dispose();
-    history.replaceState(null, "", legacyReturn(f));
+    history.replaceState(null, "", legacyReturn(f) + (kind === "legacy" ? "&error=network" : ""));
+    const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
     if (kind === "peer") f.peer("alice", "app-alice");
     const back = f.open();
     await back.getAccount();
     back.dispose();
-    history.replaceState(null, "", silentReturn(f, studioGame, kind === "peer" ? "miss" : "retry"));
-    const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
-    const silent = f.open();
-    await silent.getAccount();
+    if (kind !== "legacy") {
+      history.replaceState(
+        null,
+        "",
+        silentReturn(f, studioGame, kind === "peer" ? "miss" : "retry"),
+      );
+      const silent = f.open();
+      await silent.getAccount();
+      silent.dispose();
+    }
     expect(replace).toHaveBeenCalledWith(location.origin + path);
-    silent.dispose();
     history.replaceState(null, "", path);
     const project = f.open();
     expect((await project.getAccount()).state).toBe("unavailable");
     expect(f.frames).toHaveLength(1);
     const recheck = project.getAccount(true);
     await tick();
-    if (kind === "retry")
+    if (kind !== "peer")
       land(f.frames[1]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
-    expect((await recheck).state).toBe(kind === "retry" ? "signed-out" : "unavailable");
-    expect(f.frames).toHaveLength(kind === "retry" ? 2 : 1);
+    expect((await recheck).state).toBe(kind !== "peer" ? "signed-out" : "unavailable");
+    expect(f.frames).toHaveLength(kind !== "peer" ? 2 : 1);
   },
 );
 it("keeps a successful Game draft carry intact and skips a second login", async () => {

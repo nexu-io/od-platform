@@ -319,7 +319,7 @@ function bindSilentAttempt(
         "; Path=" +
         auth +
         "/callback; Max-Age=" +
-        (callback ? "0" : "180") +
+        (callback ? "0" : "600") +
         "; HttpOnly; Secure; SameSite=Lax",
     );
   }

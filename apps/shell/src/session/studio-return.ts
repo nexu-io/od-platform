@@ -104,6 +104,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
               record.stamp !== sessionStamp(storage) ||
               here !== location.pathname + location.search + location.hash ||
               other.account.state === "unavailable" ||
+              (record.peerOwner && record.peerOwner !== other.appUserId) ||
               (other.account.state === "signed-in" &&
                 (!other.appUserId || other.appUserId !== summary.appUserId))
             )
@@ -166,12 +167,8 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
       )
         return "retry";
       const errors = params.getAll("error");
-      if (errors.length && (errors.length !== 1 || errors[0] !== "no_session")) {
-        params.delete("error");
-        history.replaceState(history.state, "", binding.home + "?" + params);
-        return "retry";
-      }
-      if (!signedIn && phase === legacy) {
+      const failed = errors.length > 0 && (errors.length !== 1 || errors[0] !== "no_session");
+      if (!signedIn && phase === legacy && !failed) {
         const nonce = crypto.randomUUID();
         storage.set(
           pending,
@@ -194,14 +191,16 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         destination.hash += (destination.hash ? "&" : "") + hash.slice(1);
       const retry =
         !signedIn &&
-        phase === silent &&
-        (!!owner || params.getAll("result").length !== 1 || params.get("result") !== "miss");
+        (failed ||
+          (phase === silent &&
+            (!!owner || params.getAll("result").length !== 1 || params.get("result") !== "miss")));
       storage.set(
         resumed,
         JSON.stringify({
           path: destination.pathname + destination.search + destination.hash,
           stamp,
           owner: summary.appUserId ?? owner,
+          peerOwner: owner,
           retry,
         }),
         "session",
