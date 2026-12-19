@@ -703,6 +703,61 @@ function smHeaders(path: string) {
   };
 }
 
+const coverBase = "/studio/_api/site/motion-api/games/";
+it("routes sm Explore covers through the Game image relay", async () => {
+  using dir = tempDirectory("sm-covers-");
+  using site = await smStudioAuth(dir.path);
+  const suffix = "gold-miner/play/cover.webp?v=1";
+  const path = coverBase + suffix;
+  for (const method of ["GET", "HEAD"]) {
+    site.send.mockResolvedValueOnce(
+      new Response("image", { headers: { "content-type": "image/webp" } }),
+    );
+    const reply = await site.read(path, smHeaders(path), method);
+    expect(reply.status).toBe(200);
+    expect(reply.body).toBe(method === "GET" ? "image" : "");
+    expect(reply.headers["content-type"]).toBe("image/webp");
+    expect(reply.headers["cache-control"]).toBe("private, no-store");
+    const sent = site.send.mock.lastCall![0];
+    expect(sent.url).toBe(targets.sm.service + "/cloud-api/games/" + suffix);
+    expect(sent.method).toBe(method);
+    expect(sent.headers.get("host")).toBe(new URL(studioPreview).host);
+  }
+  site.send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect((await site.read(path, site.headers(path))).status).toBe(401);
+  expect(site.send.mock.lastCall![0].url).toBe(targets.sm.service + "/auth/me");
+});
+
+it("rejects sm cover lookalikes and writes before contacting Game", async () => {
+  using dir = tempDirectory("sm-cover-deny-");
+  using site = await smStudioAuth(dir.path);
+  const path = coverBase + "demo/play/cover.webp";
+  const directPath = studioGame.serviceBase + "/games/demo/play/cover.webp";
+  expect((await site.read(directPath, smHeaders(directPath), "HEAD")).status).toBe(404);
+  const cross = { ...smHeaders(path), "sec-fetch-site": "cross-site" };
+  expect((await site.read(path, cross)).status).toBe(403);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await site.read(path, smHeaders(path), method)).status).toBe(404);
+  for (const suffix of [
+    "../demo/play/cover.webp",
+    "demo/play/../cover.webp",
+    "g%2Fdemo/play/cover.webp",
+    "demo/play/%252e%252e/cover.webp",
+    "demo/play/%63over.webp",
+    "demo/play/cover%2Ewebp",
+    "demo/play/cover.svg",
+    "demo/play/cover.html",
+    "demo/play/cover.js.webp",
+    "demo/play/other.png",
+    "demo/play/sub/cover.webp",
+    "demo/preview-url",
+  ]) {
+    const target = coverBase + suffix;
+    expect((await site.read(target, smHeaders(target))).status).toBe(404);
+  }
+  expect(site.send).not.toHaveBeenCalled();
+});
+
 it("forwards only the sm Studio agent reads and same-origin tracking POST to OpenGame", async () => {
   vi.stubEnv("OD_TEST_SITE_HOST", new URL(studioTestGateway).host);
   vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(config));

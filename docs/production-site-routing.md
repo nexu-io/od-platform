@@ -78,6 +78,10 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   `/cloud-api/agent-runtimes`, `/motion-api/github-stars`,
   `/motion-api/design/catalog/templates` and `/motion-api/tracking` to OpenGame.
   It accepts same-origin POST requests only on the tracking path among those four.
+  With Game enabled on sm Test, GET and HEAD on
+  `/studio/_api/site/motion-api/games/{slug}/play/cover.{ext}` use the mounted
+  Game image relay. Slugs contain lowercase letters and digits separated by
+  single hyphens. Cover extensions are webp, png, jpg, jpeg, gif and avif.
   The site adapter accepts session cookies from auth responses only.
 - Studio Motion allows confirmed signed-out visitors on the home page, in the
   template library (`?templates=1`) and on the assets sign-in page after silent

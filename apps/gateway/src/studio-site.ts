@@ -1,3 +1,4 @@
+import { studioCoverBase, studioCoverPath } from "./studio-game-cover.ts";
 import { gameComplete, gameSync, gameUpgrade, studioRedirects } from "./studio-redirect.ts";
 import { studioTaskList } from "./studio-tasks.ts";
 import { studioDestinations, studioTasks } from "../../../registry/studio-sidebar.ts";
@@ -225,6 +226,10 @@ function route(
   )
     return { target: "site", path: editor };
   if (within(path, siteApi)) {
+    if (site.testTarget === "sm" && site.game) {
+      const cover = studioCoverPath(path, method);
+      if (cover) return { target: "game", path: cover };
+    }
     const local = path.slice(siteApi.length);
     if (
       (read && siteEndpoint(local)) ||
@@ -430,8 +435,9 @@ export function studioHandler(
       (path) => route(path, c.req.method, html, site)?.target ?? "missing",
     );
     if (checked === "too-long") return failure(414);
-    if (checked === "invalid") return failure(400);
     const path = raw.split("?", 1)[0] ?? "";
+    if (checked === "invalid")
+      return failure(site.testTarget === "sm" && path.startsWith(studioCoverBase) ? 404 : 400);
     if (path === studioTasks && raw !== path) return failure(404);
     if (path !== new URL(c.req.url).pathname) return failure(400);
     const selected = route(path, c.req.method, html, site);

@@ -1,3 +1,4 @@
+import { studioCoverPath } from "./studio-game-cover.ts";
 import { studioGame } from "../../../registry/studio.ts";
 import { testServices } from "./rehearsal.ts";
 import type { HttpBindings } from "@hono/node-server";
@@ -27,7 +28,7 @@ const billing = "/motion-api/account/summary";
 const runtime = "/cloud-api/games/runtime-config";
 const tickets = "/cloud-api/super-agent/uploads/tickets";
 
-function route(url: URL, method: string, paired: boolean) {
+function route(url: URL, method: string, paired: boolean, cover: boolean) {
   const dual = url.pathname.startsWith(ogsdDual + "/");
   if (dual && !paired) return;
   if (dual) url.pathname = url.pathname.slice(ogsdDual.length);
@@ -40,7 +41,7 @@ function route(url: URL, method: string, paired: boolean) {
   if (/^\/(?:model-catalog|games\/model-preview-ticket)(?:\/|$)/u.test(path)) return;
   if ((method === "GET" || method === "HEAD") && !path.startsWith("/games/locales/")) {
     const [, publication, extension] = playImagePath.exec(path) ?? [];
-    if (extension && (method === "GET" || publication))
+    if (extension && (method === "GET" || publication || cover))
       return {
         target: "/cloud-api" + path,
         type: "image/" + (extension === "jpg" ? "jpeg" : extension),
@@ -125,6 +126,11 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const request = c.req.raw;
     const { method, headers } = request;
     const url = new URL(request.url);
+    const incomingPath = incoming?.url?.split("?", 1)[0] ?? "";
+    const cover =
+      !!options.studioOrigin &&
+      options.testTarget === "sm" &&
+      studioCoverPath(incomingPath, method) === url.pathname;
     const originalPath = options.studioOrigin
       ? studioGame.serviceBase + url.pathname.slice(ogsdApi.length)
       : url.pathname;
@@ -132,13 +138,13 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
       url.host !== host ||
       (incoming &&
         ((!options.studioOrigin && incoming.headersDistinct.host?.[0] !== host) ||
-          incoming.url?.split("?", 1)[0] !== originalPath ||
+          (!cover && incomingPath !== originalPath) ||
           ["host", "origin", "cookie", "sec-fetch-site"].some(
             (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,
           )))
     )
       return failure(403);
-    const operation = route(url, method, paired);
+    const operation = route(url, method, paired, cover);
     if (!operation) return failure(404);
     const { target, type } =
       typeof operation === "string" ? { target: operation, type: undefined } : operation;
