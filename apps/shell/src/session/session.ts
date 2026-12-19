@@ -213,6 +213,7 @@ export function createSession(options: SessionOptions) {
       pair: summary.pair,
       account,
       billing,
+      billingInterval: summary.billingInterval,
       workspaces,
       appUserId,
       externalWorkspaceId: summary.externalWorkspaceId,
