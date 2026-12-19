@@ -474,6 +474,32 @@ async function rehearsalOptions(shellDir: string) {
   return { input, image, motion, game };
 }
 
+it("rotates Game alone with Motion still forwarded on shared Test", async () => {
+  using old = tempDirectory("test-original-");
+  using next = tempDirectory("test-target-");
+  const { input, game } = await rehearsalOptions(old.path);
+  const first = game.current.hostFingerprint[0]!;
+  const second = await documentHost(next.path, "19.2.10");
+  const readMotion = vi.fn<NonNullable<GatewayOptions["motionPointer"]>>(input.motionPointer);
+  async function check(shellDir: string) {
+    using gateway = await productionFixture(
+      { forward: true, motion: false, game: true },
+      { ...input, shellDir, motionPointer: readMotion },
+    );
+    const page = await gateway.read("/studios/game");
+    expect(page.status).toBe(200);
+    expect(page.body).toContain(game.previous);
+    expect((await gateway.read("/motion")).headers["x-original"]).toBe("1");
+  }
+  for (const pair of [[first, second], [second], [second, first], [first]]) {
+    game.current.hostFingerprint = pair;
+    game.current.generation++;
+    if (pair.includes(first)) await check(old.path);
+    if (pair.includes(second)) await check(next.path);
+  }
+  expect(readMotion).not.toHaveBeenCalled();
+});
+
 it("serves both Test mounts on either approved host throughout rotation and rollback", async () => {
   using old = tempDirectory("test-old-");
   using next = tempDirectory("test-next-");

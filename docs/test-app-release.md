@@ -95,11 +95,22 @@ returning to a bundled host. See [host rollout and leases](motion-release.md#add
 
 ## Rotate a shared Test gateway without standby
 
-Keep both mounts, ingress, startup settings and routing switches unchanged.
-Freeze other writes. Use the [dual-product registry](#test-motion-archive-rehearsal)
-and each product's own signed graphs, archive receipts, store, publisher and
-approval. There are **two independent transactions**. Never start a Pod
-change until both partitions pass the checks below.
+Keep ingress, startup settings, the rendered registry and routing switches
+unchanged. Freeze other writes. Check the [Test switch matrix](production-site-routing.md#rehearsal-on-the-ordinary-test-host)
+on both replicas before choosing the partitions to rotate.
+
+- **Game only (1/0/1)**. Run only the Game commands and checks below.
+  Skip Motion writes and Motion readback. Keep any
+  configured Motion reader in place. Check that `/motion` still goes to
+  the upstream. Its response cannot prove a mounted release. Require Game
+  readback from `/studios/game` on both Pods. Before enabling Motion later,
+  separately verify its pointer and graphs against the serving host.
+- **Both mounted (1/1/1)**. Use the [dual-product registry](#test-motion-archive-rehearsal).
+  The two products have independent transactions. Run every step for both.
+
+Use each mounted product's own signed graphs, archive receipts, store,
+publisher and approval. Never change Pods until **every mounted product**
+passes preflight.
 
 1. Verify image provenance and the archive for both digests. Extract each
    live Pod's complete `/app/shell` separately as `OLD_A` and `OLD_B`.
@@ -117,13 +128,14 @@ printf 'Test gateway %s\nPlatform %s\nHost SHA-256 %s\nHost fingerprint %s\n' \
 cli=scripts/releases/motion-release.ts
 common=(--environment test --registry "$REGISTRY" --table refly-test-od-release-pointers --region us-east-1)
 game=("${common[@]}" --app game --game-test-partition game-mount-shared-test --store "$GAME_STORE")
-motion=("${common[@]}" --app motion --motion-test-partition motion-mount-shared-test --store "$MOTION_STORE")
 old=(--host "$OLD_A" --host "$OLD_B")
 routing=()
+site=("${game[@]}")
 ```
 
-2. Run each command block once with `site=("${game[@]}")` under the Game
-   publisher and once with `site=("${motion[@]}")` under the Motion publisher.
+2. Run each command block under the Game publisher. When Motion is mounted,
+   repeat under its publisher with
+   `site=("${common[@]}" --app motion --motion-test-partition motion-mount-shared-test --store "$MOTION_STORE")`.
    Record separate generations, selected versions and audit rows. Match
    both live descriptors to the original receipt and the single approved
    fingerprint on each pointer. If the target fingerprint is identical,
@@ -134,11 +146,16 @@ node "$cli" status "${site[@]}"
 node "$cli" check-hosts "${site[@]}" "${old[@]}"
 ```
 
-3. Use that partition's current generation `G` and anonymous version
-   `CURRENT` (stable, or emergency fallback on kill). If the site runs
-   `OD_ACCOUNT_ROLLOUT=1`, set `routing=(--account-rollout)` for both writes.
-   In this mode a 100% candidate with empty rules and kill off serves even
-   anonymous requests. The option only selects the readback expectation.
+3. Read each partition's current generation `G` and determine its anonymous
+   version `CURRENT`. If `OD_ACCOUNT_ROLLOUT=1`, set `routing=(--account-rollout)`
+   for both writes. This affects `--expect` on prepare and finish, and the
+   version checked in the finish readback. It leaves selection unchanged.
+   Apply the first matching rule and confirm the version on both Pods.
+
+   - If `kill` is on, use `emergencyFallback`.
+   - With account rollout enabled, use `candidate` when both `candidate` and
+     `rolloutId` are set, `weight` is 100 and `rules` is empty.
+   - Otherwise use `stable`.
 
 ```bash
 node "$cli" prepare-hosts "${site[@]}" "${routing[@]}" "${old[@]}" --next-host "$NEXT_SHELL" \
@@ -147,10 +164,10 @@ node "$cli" prepare-hosts "${site[@]}" "${routing[@]}" "${old[@]}" --next-host "
 node "$cli" status "${site[@]}"
 ```
 
-4. Require G+1 and the matching audit row on **both** keys, the same old
+4. Require G+1 and the matching audit row on each mounted key, the same old
    and new fingerprints, and unchanged stable, candidate, fallback, rollout ID,
    rules, weight and kill. On each old Pod require fresh anonymous 200 HTML
-   from `/studios/game` and `/motion` with each product's G+1 and version.
+   from `/studios/game` and, if mounted, `/motion` with each product's G+1 and version.
    Check one old and one target shell against **each** pointer before rolling.
    The [asset check](motion-release.md#rolling-gateways) requires all shared
    URLs in both local directories. If builds differ, use separate staging
@@ -162,15 +179,15 @@ node "$cli" status "${site[@]}"
 node "$cli" check-hosts "${site[@]}" --host "$STAGED_OLD" --host "$STAGED_NEXT"
 ```
 
-5. Only after both checks pass, roll the approved digest while keeping
+5. Only after all checks pass, roll the approved digest while keeping
    a Ready replica in service. Repeat the checks during overlap. Monitor
-   both documents, `X-OD-Release` and lazy assets from old tabs. Stop on
+   mounted documents, `X-OD-Release` and lazy assets from old tabs. Stop on
    errors or unexpected versions. Keep both fingerprints through the rollback
    window. After drain, extract both Ready target shells. Collect separate
    [readbacks](#game-readback) on the same two Pod UIDs and digest. Use
-   `test#game-mount-shared-test` with `od-game-release` and
+   `test#game-mount-shared-test` with `od-game-release` and, if mounted,
    `test#motion-mount-shared-test` with `od-motion-release` from `/motion`.
-   Recheck both statuses and use each observed pair generation and receipt.
+   Recheck each status and use each observed pair generation and receipt.
 
 ```bash
 live=(--host "$NEW_A" --host "$NEW_B")
@@ -182,18 +199,18 @@ node "$cli" finish-hosts "${site[@]}" "${routing[@]}" "${live[@]}" \
 node "$cli" status "${site[@]}"
 ```
 
-6. Verify both G+2 audit entries, only the target fingerprint and fresh
-   per-Pod documents for both products. Retain both builds and asset sets.
+6. Verify G+2 audit entries, only the target fingerprint and fresh
+   per-Pod documents for every mounted product. Retain both builds and asset sets.
 
 **Partial failure and rollback.** On conflict or uncertain outcome reread
-both statuses and audits. If only one prepare succeeded, leave all Pods on
+all relevant statuses and audits. If any prepare failed, leave all Pods on
 the original digest. Retry the missing prepare with fresh approval and
 expectations, or finish the prepared key back to the original with its
-receipt and fresh readback. During overlap, keep both pairs until the chosen
-digest is fully serving. If either finish already removed the original,
+receipt and fresh readback. During overlap, keep each pair until the chosen
+digest is fully serving. If any finish already removed the original,
 stay on the target and **prepare the original again on every cleaned key**
-before rolling back. Repeat step 4 for both keys with the direction reversed.
-After the restored Pods drain their predecessors, finish both to the original.
+before rolling back. Repeat step 4 for each mounted key in reverse.
+After the restored Pods drain their predecessors, finish each to the original.
 Never replace a host with `activate`, `set-pointer` or a direct write.
 
 For the isolated sm site use a checkout that also carries the sm registry
