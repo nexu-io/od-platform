@@ -6,7 +6,19 @@ const ogsd =
 const siteMerge =
   "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main'";
 
+const registration =
+  "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main'";
+const smokeGate =
+  registration +
+  " && vars.OD_ASSET_ARCHIVE_MODE == 'required' && needs.verify.outputs.digest != '' && needs.smoke.outputs.digest == needs.verify.outputs.digest";
+
 export const workflowGuards = new Map([
+  ["register-production-host.yml/verify", registration],
+  ["register-production-host.yml/archive", smokeGate],
+  [
+    "register-production-host.yml/register",
+    smokeGate + " && needs.archive.outputs.archived_digest == needs.verify.outputs.digest",
+  ],
   ["site-merge-gateway.yml/build", siteMerge],
   ["site-merge-gateway.yml/publish", siteMerge],
   ["site-merge-gateway.yml/register", siteMerge + " && inputs.register_orbit"],
@@ -16,7 +28,9 @@ export const workflowGuards = new Map([
   ],
   [
     "archive-gateway-assets.yml/archive",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'",
+    "(github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main') || (" +
+      registration +
+      " && vars.OD_ASSET_ARCHIVE_MODE == 'required')",
   ],
   [
     "build-game-test.yml/build",

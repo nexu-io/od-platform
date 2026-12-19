@@ -16,9 +16,14 @@ permissions: {}
 jobs:
   archive:
     if: >-
-      github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
+      (github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main') ||
+      (github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main' &&
+      vars.OD_ASSET_ARCHIVE_MODE == 'required')
     name: Archive the published image assets
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -43,8 +48,15 @@ jobs:
             echo "Gateway asset archive skipped outside main." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$CALLER" != nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main ]]; then
-            echo "::error::Only the main gateway publication may archive assets."
+          if [[ "$CALLER" == nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main ]]; then
+            set -euo pipefail
+            test "$ARCHIVE_MODE" = required
+            test "$OD_ASSET_ARCHIVE_BUCKET" = refly-test-od-gateway-assets-186593931982
+            test "$OD_ASSET_ARCHIVE_REGION" = us-east-1
+            test "$ARCHIVE_ROLE" = arn:aws:iam::186593931982:role/refly-test-od-gateway-assets-publisher
+            echo "readback=--read-back" >> "$GITHUB_OUTPUT"
+          elif [[ "$CALLER" != nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main ]]; then
+            echo "::error::Unexpected archive caller."
             exit 1
           fi
           if [[ "$ARCHIVE_MODE" != optional && "$ARCHIVE_MODE" != required ]]; then
@@ -92,6 +104,8 @@ jobs:
       - name: Upload immutable assets
         id: upload
         if: steps.config.outputs.enabled == 'true'
+        env:
+          READBACK: ${{ steps.config.outputs.readback }}
         run: |
-          node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST"
+          node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST" "$READBACK"
           printf 'archived_digest=%s\n' "$DIGEST" >> "$GITHUB_OUTPUT"
