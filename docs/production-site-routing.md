@@ -188,11 +188,15 @@ mounted shell, cookie filters or redirect rewriting. Enable OpenGame's
 `APP_MERGED_SITE_PASSTHROUGH=true` before directing preview traffic here.
 
 The dedicated Test signing Worker must send one `X-OD-Studio-Signature`.
-Its value is `v1.<unix-seconds>.<nonce>.<mac>` with 16 random bytes for the
+Its value is `v2.<unix-seconds>.<nonce>.<mac>` with 16 random bytes for the
 nonce and an HMAC-SHA256 tag, both lowercase hex. Sign the UTF-8 bytes of
-these fields joined with LF, without a trailing LF: `v1`, decimal timestamp,
+these fields joined with LF, without a trailing LF: `v2`, decimal timestamp,
 nonce, method, configured public origin, HTTPS gateway origin and the raw
-request target including query. Sign after stripping client signatures and
+request target including query, then the unmodified `X-OD-Studio-Client-IP`.
+The Router replaces that header using only the original Cloudflare
+`CF-Connecting-IP`. Reject missing or invalid addresses. The gateway uses
+the signed IPv4 or IPv6 literal as the sole `X-Forwarded-For` and `X-Real-IP`
+and removes both private headers. Sign after stripping client signatures and
 forward directly to the fixed gateway over HTTPS. Do not expose the signing
 service to other Pages previews. The gateway verifies this proof in addition
 to the proxy chain and removes it before forwarding to OpenGame.

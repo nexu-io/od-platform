@@ -1,4 +1,5 @@
 import { createHmac, createSecretKey, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { studioAssets, studioRoot, within } from "../../../registry/studio.ts";
 
@@ -31,30 +32,34 @@ export function studioVerifier(value: string | undefined) {
   const seen = new Map<string, number>();
   return (request: IncomingMessage, publicOrigin: string, host: string) => {
     const header = request.headersDistinct["x-od-studio-signature"];
-    if (header?.length !== 1) return false;
-    const match = /^v1\.(\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/u.exec(header[0]!);
-    if (!match) return false;
+    const clients = request.headersDistinct["x-od-studio-client-ip"];
+    if (header?.length !== 1 || clients?.length !== 1) return;
+    const client = clients[0]!;
+    if (client.includes("%") || !isIP(client)) return;
+    const match = /^v2\.(\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/u.exec(header[0]!);
+    if (!match) return;
     const [, timestamp, nonce, mac] = match;
     const now = Math.floor(Date.now() / 1000);
-    if (Math.abs(now - Number(timestamp)) > 60) return false;
+    if (Math.abs(now - Number(timestamp)) > 60) return;
     const message = [
-      "v1",
+      "v2",
       timestamp,
       nonce,
       request.method,
       publicOrigin,
       "https://" + host,
       request.url,
+      client,
     ].join("\n");
     const expected = createHmac("sha256", key).update(message).digest();
-    if (!timingSafeEqual(expected, Buffer.from(mac!, "hex"))) return false;
+    if (!timingSafeEqual(expected, Buffer.from(mac!, "hex"))) return;
     // A timestamp 60 seconds ahead remains valid for up to 120 seconds after receipt.
     for (const [id, expiry] of seen) {
       if (expiry >= now) break;
       seen.delete(id);
     }
-    if (seen.size >= 65536 || seen.has(nonce!)) return false;
+    if (seen.size >= 65536 || seen.has(nonce!)) return;
     seen.set(nonce!, now + 120);
-    return true;
+    return client;
   };
 }

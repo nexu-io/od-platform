@@ -127,12 +127,8 @@ export function studioIp(
     site.test ? site.testTarget : undefined,
     !!site.studioPassthrough,
   );
-  if (
-    !ip ||
-    (site.studioPassthrough && !site.studioPassthrough(request, origin.origin, studio.host))
-  )
-    return;
-  return ip;
+  if (!ip || !site.studioPassthrough) return ip;
+  return site.studioPassthrough(request, origin.origin, studio.host);
 }
 
 export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
@@ -196,6 +192,7 @@ function gameHeaders(
   if (studioHost) {
     delete headers["x-od-studio-hop"];
     delete headers["x-od-studio-signature"];
+    delete headers["x-od-studio-client-ip"];
     delete headers["x-original-uri"];
     headers["x-od-public-origin"] = origin.origin;
   } else {

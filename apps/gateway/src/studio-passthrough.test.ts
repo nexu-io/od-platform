@@ -20,17 +20,22 @@ const flags = { forward: true, motion: false, game: false };
 const options = { deployment: "test" as const, registry: { products: [] } };
 const cookie = "om_session=one; omm_session=two; __Secure-od-motion-test=three";
 const signingKey = randomBytes(32);
+const clientHeader = "x-od-studio-client-ip";
+const clientIp = "203.0.113.32";
 const signatureHeader = "x-od-studio-signature";
-function signature(path: string, method: string, key = signingKey, seconds = 0) {
+function signature(path: string, method: string, key = signingKey, seconds = 0, client = clientIp) {
   const timestamp = String(Math.floor(Date.now() / 1000) + seconds);
   const nonce = randomBytes(16).toString("hex");
-  const input = ["v1", timestamp, nonce, method, studioPreview, config.origin, path].join("\n");
-  return ["v1", timestamp, nonce, createHmac("sha256", key).update(input).digest("hex")].join(".");
+  const input = ["v2", timestamp, nonce, method, studioPreview, config.origin, path, client].join(
+    "\n",
+  );
+  return ["v2", timestamp, nonce, createHmac("sha256", key).update(input).digest("hex")].join(".");
 }
-function router(path: string, method = "GET") {
+function router(path: string, method = "GET", client = clientIp) {
   return {
     host,
-    [signatureHeader]: signature(path, method),
+    [signatureHeader]: signature(path, method, signingKey, 0, client),
+    [clientHeader]: client,
     cookie,
     "x-forwarded-host": publicHost,
     "x-forwarded-proto": "https",
@@ -122,68 +127,77 @@ it("delivers the OpenGame response unchanged on the original Studio target", asy
   }
 });
 
-it("sends one verified public host, preserving browser headers, body and all cookies", async () => {
-  const path = "/studio/auth/one-tap/finish?x=1&x=2";
-  const body = JSON.stringify({ label: "测试" });
-  const browser = {
-    cookie,
-    origin: studioPreview,
-    referer: studioPreview + "/studio/",
-    "sec-fetch-site": "same-origin",
-    "content-type": "application/json",
-    "content-length": String(Buffer.byteLength(body)),
-  };
-  const seen =
-    vi.fn<
-      (
-        method: string | undefined,
-        path: string | undefined,
-        headers: IncomingMessage["headers"],
-        body: string,
-      ) => void
-    >();
-  using gateway = await productionFixture(
-    flags,
-    options,
-    async (req, res) => {
-      seen(req.method, req.url, req.headers, await text(req));
-      res.writeHead(201).end();
-    },
-    chain,
-  );
-  const req = gateway.start(
-    path,
-    {
-      ...router(path, "POST"),
-      ...browser,
-      "x-od-public-origin": "https://wrong.invalid",
-      "x-forwarded-port": "1234",
-      "x-real-ip": "192.0.2.9",
-    },
-    "POST",
-  );
-  const result = once(req, "response");
-  req.end(body);
-  const [response] = (await result) as [IncomingMessage];
-  response.resume();
-  expect(response.statusCode).toBe(201);
-  expect(seen).toHaveBeenCalledWith(
-    "POST",
-    path,
-    expect.objectContaining({
-      ...browser,
-      host,
-      "x-forwarded-host": host,
-      "x-forwarded-for": worker,
-      "x-forwarded-port": "443",
-      "x-real-ip": worker,
-      "x-od-public-origin": studioPreview,
-    }),
-    body,
-  );
-  for (const key of [signatureHeader, "x-od-studio-hop", "x-original-uri", "cf-connecting-ip"])
-    expect(seen.mock.calls[0]![2]).not.toHaveProperty(key);
-});
+it.each([clientIp, "2001:0DB8:0:0::C"])(
+  "forwards signed client %s, gateway host, browser headers, body and all cookies",
+  async (client) => {
+    const path = "/studio/auth/one-tap/finish?x=1&x=2";
+    const body = JSON.stringify({ label: "测试" });
+    const browser = {
+      cookie,
+      origin: studioPreview,
+      referer: studioPreview + "/studio/",
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(body)),
+    };
+    const seen =
+      vi.fn<
+        (
+          method: string | undefined,
+          path: string | undefined,
+          headers: IncomingMessage["headers"],
+          body: string,
+        ) => void
+      >();
+    using gateway = await productionFixture(
+      flags,
+      options,
+      async (req, res) => {
+        seen(req.method, req.url, req.headers, await text(req));
+        res.writeHead(201).end();
+      },
+      chain,
+    );
+    const req = gateway.start(
+      path,
+      {
+        ...router(path, "POST", client),
+        ...browser,
+        "x-od-public-origin": "https://wrong.invalid",
+        "x-forwarded-port": "1234",
+        "x-real-ip": "192.0.2.9",
+      },
+      "POST",
+    );
+    const result = once(req, "response");
+    req.end(body);
+    const [response] = (await result) as [IncomingMessage];
+    response.resume();
+    expect(response.statusCode).toBe(201);
+    expect(seen).toHaveBeenCalledWith(
+      "POST",
+      path,
+      expect.objectContaining({
+        ...browser,
+        host,
+        "x-forwarded-host": host,
+        "x-forwarded-for": client,
+        "x-forwarded-port": "443",
+        "x-real-ip": client,
+        "x-od-public-origin": studioPreview,
+      }),
+      body,
+    );
+    for (const key of [
+      clientHeader,
+      signatureHeader,
+      "x-od-studio-hop",
+      "x-original-uri",
+      "cf-connecting-ip",
+    ])
+      expect(seen.mock.calls[0]![2]).not.toHaveProperty(key);
+  },
+);
 
 it("rejects direct clients, mismatched routes and forged hops before reaching OpenGame", async () => {
   const seen = vi.fn<() => void>();
@@ -256,6 +270,22 @@ it("authenticates the Router independently of the shared Worker address", async 
   const unsigned = { ...original };
   Reflect.deleteProperty(unsigned, signatureHeader);
   expect((await gateway.read(path, unsigned)).status).toBe(403);
+  const missingIp = { ...original };
+  Reflect.deleteProperty(missingIp, clientHeader);
+  expect((await gateway.read(path, missingIp)).status).toBe(403);
+  expect((await gateway.read(path, { ...original, [clientHeader]: "203.0.113.33" })).status).toBe(
+    403,
+  );
+  for (const client of [
+    "",
+    "bad",
+    "fe80::1%eth0",
+    "[::1]",
+    "203.0.113.32:80",
+    clientIp + ", " + clientIp,
+  ]) {
+    expect((await gateway.read(path, router(path, "GET", client))).status).toBe(403);
+  }
   for (const invalid of [
     signature(path, "GET", randomBytes(32)),
     signature(path, "GET", signingKey, -120),
