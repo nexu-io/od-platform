@@ -1,3 +1,4 @@
+import motionRegistry from "../../compose/registry.motion.json" with { type: "json" };
 import { targets, type testServices } from "../../apps/gateway/src/rehearsal.ts";
 import { studioTestGateway, studioMotion } from "../../registry/studio.ts";
 import { TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
@@ -19,7 +20,7 @@ export const registry = parseRegistry(
       { name: "motion", serviceUrl: overlay.motion },
       { name: "game", serviceUrl: overlay.service },
     ],
-    services: { product: "/motion-api", auth: "/auth" },
+    services: motionRegistry.services,
     sharedSessionCookies: { motion: "omm_session" },
     appDelivery: ["game"],
     gameTestPartition: overlay.partition,
