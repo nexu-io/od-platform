@@ -156,7 +156,7 @@ it.each(["AccessDenied", "ConditionalRequestConflict"])(
   },
 );
 
-const fixed = "fixed-design-shell/test/56f2455798f01f40381ea32d720c972c00a319b1/";
+const fixed = "fixed-design-shell/test/c2c008bf3afd1cfe26bc81d0f63aaa53638b1a9f/";
 it("reads back new fixed Design objects and verifies replays under the same isolated prefix", () => {
   using dir = tempDirectory("fixed-archive-");
   const archive = fixture(dir.path, fixed);

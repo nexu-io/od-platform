@@ -8,6 +8,8 @@ import { PassThrough, Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { type GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { production } from "../../../registry/production-release.ts";
+import { configureProduction } from "../../../scripts/lib/production-site-fixture.ts";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import { createGateway } from "./app.ts";
 import type { ArchiveObservation } from "./archive-scheduler.ts";
@@ -87,6 +89,43 @@ async function expectUnavailable(response: Response, status = 503) {
   expect(response.status).toBe(status);
   expect(response.headers.get("cache-control")).toBe("no-store");
 }
+
+it("keeps production shell assets and signed app releases on separate S3 clients", async () => {
+  configureProduction();
+  expect(() => readAssetArchive("app-releases/test/")).toThrow("explicit production delivery");
+  const archive = readAssetArchive(production.prefix)!;
+  const send = mockSend().mockImplementation(async () => body("ok"));
+  const read = (path: string) => archive(new Request("https://gateway.test" + path), path);
+  const version = "a".repeat(64);
+  const shell = "assets/app-ABCDEFGH.js";
+  const game = "app-releases/prod/game/" + version + "/release.json";
+  const motion = "app-releases/prod/motion/" + version + "/files/App.js";
+  for (const key of [shell, game, motion]) expect(await (await read("/" + key)).text()).toBe("ok");
+  expect(send.mock.calls.map(([command]) => command.input)).toEqual([
+    { Bucket: "refly-prod-od-gateway-assets-186593931982", Key: shell },
+    ...[game, motion].map((Key) => ({
+      Bucket: "refly-prod-od-app-releases-186593931982",
+      Key,
+      ExpectedBucketOwner: production.account,
+      ChecksumMode: "ENABLED",
+    })),
+  ]);
+  expect(send.mock.contexts[0]).not.toBe(send.mock.contexts[1]);
+  expect(send.mock.contexts[1]).toBe(send.mock.contexts[2]);
+  send.mockRejectedValueOnce(new Error("archive unavailable"));
+  await expectUnavailable(await read("/" + motion), 503);
+  await expectUnavailable(await read("/" + game.replace("/prod/", "/test/")), 404);
+  await expectUnavailable(await read("/" + game.replace("/game/", "/other/")), 404);
+  expect(send).toHaveBeenCalledTimes(4);
+});
+
+it("rejects production app reads when delivery is disabled", () => {
+  vi.stubEnv("OD_PROD_APP_DELIVERY", "0");
+  expect(() => readAssetArchive(production.prefix)).toThrow("explicit production delivery");
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  vi.stubEnv("AWS_ROLE_ARN", production.archiveReader);
+  expect(readArchiveSettings).toThrow("production app archive");
+});
 
 it("rejects non-public archive keys without contacting S3", async () => {
   const send = mockSend();

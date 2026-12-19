@@ -29,7 +29,7 @@ additional App needs its own prefix grants and publisher. For Motion use the
 Game rehearsal producers separate.
 
 Dispatch **Build signed fixed Test App** from platform main with `app=game`
-and the reviewed 40-character product commit at the tip of `pilot/mfe`. The
+and the reviewed 40-character SHA at the tip of `nexu-io/opengame` branch `main`. The
 workflow has no deployment or AWS step. It runs `node packages/game/build/install-hosted.mjs`
 and `npm run build:game:hosted` in the product checkout. The product must supply
 `packages/game/out/hosted/dist` with the following contents before the first dispatch.
@@ -93,6 +93,141 @@ assets, absence of the fixture module, a real service response and unchanged
 Motion. To roll back, activate the retained version with the latest generation.
 Check that old lazy imports still work. Restore the fixture configuration before
 returning to a bundled host. See [host rollout and leases](motion-release.md#additional-app-management-localtest).
+
+## Rotate a shared Test gateway without standby
+
+Keep both mounts, ingress, startup settings and routing switches unchanged.
+Freeze other writes. Use the [dual-product registry](#test-motion-archive-rehearsal)
+and each product's own signed graphs, archive receipts, store, publisher and
+approval. There are **two independent transactions**. Never start a Pod
+change until both partitions pass the checks below.
+
+1. Verify image provenance and the archive for both digests. Extract each
+   live Pod's complete `/app/shell` separately as `OLD_A` and `OLD_B`.
+   Extract `NEXT_SHELL` from the target image pinned by digest. Retain a
+   four-line operator receipt for **each** image using its verified build SHA
+   and descriptor from the image. The CLI compares the digest, descriptor
+   SHA-256 and fingerprint at finish. Verify provenance separately.
+
+```bash
+set -euo pipefail
+descriptor="$NEXT_SHELL/.od-motion-host.json"
+printf 'Test gateway %s\nPlatform %s\nHost SHA-256 %s\nHost fingerprint %s\n' \
+  "$TARGET_DIGEST" "$PLATFORM_SHA" "$(sha256sum "$descriptor" | cut -d' ' -f1)" \
+  "$(jq -er .fingerprint "$descriptor")" > "$IMAGE_RECEIPT"
+cli=scripts/releases/motion-release.ts
+common=(--environment test --registry "$REGISTRY" --table refly-test-od-release-pointers --region us-east-1)
+game=("${common[@]}" --app game --game-test-partition game-mount-shared-test --store "$GAME_STORE")
+motion=("${common[@]}" --app motion --motion-test-partition motion-mount-shared-test --store "$MOTION_STORE")
+old=(--host "$OLD_A" --host "$OLD_B")
+routing=()
+```
+
+2. Run each command block once with `site=("${game[@]}")` under the Game
+   publisher and once with `site=("${motion[@]}")` under the Motion publisher.
+   Record separate generations, selected versions and audit rows. Match
+   both live descriptors to the original receipt and the single approved
+   fingerprint on each pointer. If the target fingerprint is identical,
+   skip pointer writes and still verify both builds and the rollout.
+
+```bash
+node "$cli" status "${site[@]}"
+node "$cli" check-hosts "${site[@]}" "${old[@]}"
+```
+
+3. Use that partition's current generation `G` and anonymous version
+   `CURRENT` (stable, or emergency fallback on kill). If the site runs
+   `OD_ACCOUNT_ROLLOUT=1`, set `routing=(--account-rollout)` for both writes.
+   In this mode a 100% candidate with empty rules and kill off serves even
+   anonymous requests. The option only selects the readback expectation.
+
+```bash
+node "$cli" prepare-hosts "${site[@]}" "${routing[@]}" "${old[@]}" --next-host "$NEXT_SHELL" \
+  --expect-generation "$G" --expect "$CURRENT" --actor "$OPERATOR" \
+  --reason "$CHANGE" --approval "$PREPARE_APPROVAL"
+node "$cli" status "${site[@]}"
+```
+
+4. Require G+1 and the matching audit row on **both** keys, the same old
+   and new fingerprints, and unchanged stable, candidate, fallback, rollout ID,
+   rules, weight and kill. On each old Pod require fresh anonymous 200 HTML
+   from `/studios/game` and `/motion` with each product's G+1 and version.
+   Check one old and one target shell against **each** pointer before rolling.
+   The [asset check](motion-release.md#rolling-gateways) requires all shared
+   URLs in both local directories. If builds differ, use separate staging
+   copies with missing assets read back from the verified archive. Keep
+   descriptors and existing files intact. Verify archive delivery from both
+   builds independently. Stop on any missing asset, collision or mismatch.
+
+```bash
+node "$cli" check-hosts "${site[@]}" --host "$STAGED_OLD" --host "$STAGED_NEXT"
+```
+
+5. Only after both checks pass, roll the approved digest while keeping
+   a Ready replica in service. Repeat the checks during overlap. Monitor
+   both documents, `X-OD-Release` and lazy assets from old tabs. Stop on
+   errors or unexpected versions. Keep both fingerprints through the rollback
+   window. After drain, extract both Ready target shells. Collect separate
+   [readbacks](#game-readback) on the same two Pod UIDs and digest. Use
+   `test#game-mount-shared-test` with `od-game-release` and
+   `test#motion-mount-shared-test` with `od-motion-release` from `/motion`.
+   Recheck both statuses and use each observed pair generation and receipt.
+
+```bash
+live=(--host "$NEW_A" --host "$NEW_B")
+node "$cli" check-hosts "${site[@]}" "${live[@]}"
+node "$cli" finish-hosts "${site[@]}" "${routing[@]}" "${live[@]}" \
+  --image "$TARGET_DIGEST" --image-receipt "$IMAGE_RECEIPT" --readback "$READBACK" \
+  --expect-generation "$PAIR_GENERATION" --expect "$CURRENT" \
+  --actor "$OPERATOR" --reason "$CHANGE" --approval "$FINISH_APPROVAL"
+node "$cli" status "${site[@]}"
+```
+
+6. Verify both G+2 audit entries, only the target fingerprint and fresh
+   per-Pod documents for both products. Retain both builds and asset sets.
+
+**Partial failure and rollback.** On conflict or uncertain outcome reread
+both statuses and audits. If only one prepare succeeded, leave all Pods on
+the original digest. Retry the missing prepare with fresh approval and
+expectations, or finish the prepared key back to the original with its
+receipt and fresh readback. During overlap, keep both pairs until the chosen
+digest is fully serving. If either finish already removed the original,
+stay on the target and **prepare the original again on every cleaned key**
+before rolling back. Repeat step 4 for both keys with the direction reversed.
+After the restored Pods drain their predecessors, finish both to the original.
+Never replace a host with `activate`, `set-pointer` or a direct write.
+
+For the isolated sm site use a checkout that also carries the sm registry
+and signer support. Use its exact paired registry, `game-mount-sm-28c51f5b`
+and `motion-mount-sm-28c51f5b` in the arguments and readbacks, and the
+matching `--builder` SHA for each product's signed graphs. Main alone does
+not register those partitions. Never substitute the ordinary Test keys.
+
+## Rotate the fixed Test gateway
+
+On `apps-test.powerformer.net` keep Motion bundled. The fixed Game key is
+`test#game-mount-1214`. Use the [shared Test sequence](#rotate-a-shared-test-gateway-without-standby)
+with the actual fixed registry, its Motion service and `om_session` binding.
+Use the Game publisher with the following arguments and collect Game readback
+from `/game/app/`. Check the bundled Motion page, pin and assets on both
+builds. There is no separate Motion pointer to prepare here.
+
+```bash
+site=("${common[@]}" --app game --game-test-partition game-mount-1214 --store "$GAME_STORE")
+routing=()
+```
+
+For a fixed image carrying the Design mount, keep its verified five-line
+`image.txt` with `Design gateway`, `Platform`, `Motion`, `Host SHA-256` and
+`Host fingerprint`. Use it for Game finish as well. The original fixed
+image can use its four-line Test receipt on rollback. Use the checkout
+containing both this change and the Design release support for
+`test#design-mount-fixed-test`. Under the dedicated Design publisher,
+use `--app design --design-test-partition design-mount-fixed-test`, its
+own store, signed frames, distinct fallback and Design readback. When
+both products are mounted, require the same pair and successful checks
+on **both Game and Design** before changing Pods in either direction.
+Keep the Design receipt requirement for Design finish.
 
 ## Rotate an OGSD Game host
 
@@ -430,19 +565,29 @@ to return to the two-product registry.
 
 ### Fixed Design gateway build window
 
-This branch carries a one-time variant of the site merge Test workflow.
-Keep #356 open and ready with [the source approval](https://github.com/nexu-io/od-platform/pull/356#pullrequestreview-6420895625)
-intact. Squash just the reviewed workflow PR directly onto
-`56f2455798f01f40381ea32d720c972c00a319b1`. Verify the resulting tree against
-the reviewed PR and pin the squash SHA in `OD_DESIGN_TEST_GATEWAY_BUILDER_SHA`
-for the build window. Leave it unset outside that window. The platform owner
-controls this repository variable separately from the app builder pin.
+The Docker context is the merge source `c2c008bf3afd1cfe26bc81d0f63aaa53638b1a9f`
+with tree `f4981a60562caab05f5adf93dd609acfc95fde0a`. It includes the Design
+sidebar (#398) and main through `f7ba927082cfbad8b68ff34a2823a26829f5f407`,
+including mounted host rotation (#397) and the Game main signing source
+(#396). The follow-up commit pins this source and tree in
+`scripts/lib/design-gateway.json`.
 
-Dispatch `site-merge-gateway.yml` at `feat/design-gateway` with that branch
-name, the **parent** SHA above as `source` and `register_orbit=false`. Only
-the parent supplies the Docker context and pinned Motion package definition.
-The signer is the pinned workflow commit. The only published image tag is
-`test-only-feat-design-gateway-<source>`. Keep this workflow variant off main.
+1. Review #400 and verify its commit list contains that source and tree.
+   After merge, check that the resulting `feat/design-gateway` commit is the
+   #400 merge result and its tree matches the reviewed PR head. Use that
+   resulting commit as `BUILDER`. Keep #356 open and ready against
+   `feat/design-release`.
+2. Obtain a fresh Odcrew approval of **that exact builder commit** on #356.
+   Confirm the latest writer review by `open-design-crew` has the builder SHA,
+   record its numeric review ID and check for outstanding change requests.
+   A review of the old source or of the pre-merge head cannot authorize this build.
+3. For the build window the platform owner pins `OD_DESIGN_TEST_GATEWAY_BUILDER_SHA`
+   to `BUILDER` and `OD_DESIGN_TEST_GATEWAY_REVIEW_ID` to that review ID.
+   Keep both unset outside the window. These pins are independent of the app builder.
+4. Dispatch `site-merge-gateway.yml` at `feat/design-gateway` with that branch
+   name, the pinned Docker source above as `source` and `register_orbit=false`.
+   The signer is the pinned builder. The only published image tag is
+   `test-only-feat-design-gateway-<source>`. Keep this workflow variant off main.
 
 The image uses `OD_TEST_REMOTE_HOST=1` with the pinned Motion tarball. Keep
 Motion bundled in the fixed Test registry. Before publication the isolated
@@ -451,7 +596,7 @@ host fingerprint and asset inventory checks. The digest pull must preserve
 the descriptor SHA. Keep the signed `test-only.json`, `shell.tar` and five-line
 `image.txt` alongside the image digest. Pass `image.txt` to `finish-hosts` as
 `--image-receipt` with the independently observed serving shells and pod
-readbacks. The JSON receipt binds the same host, source and Motion fields.
+readbacks. The JSON receipt also binds the source tree, builder and approval ID.
 
 The archive job verifies all four subjects before assuming its dedicated
 role. It conditionally creates and reads back the hashed assets and completion
@@ -464,15 +609,17 @@ Keep the original publish attempt in the build ID.
 Use the reviewed workflow checkout, a current GitHub CLI with attestation
 support, GHCR read access and a private temporary directory. Download the
 receipt artifact into an empty directory. Supply the independently recorded
-builder squash, publish run and attempt, and image digest.
+builder SHA, publish run and attempt, and image digest. Export the recorded
+numeric #356 review ID as `OD_DESIGN_TEST_GATEWAY_REVIEW_ID` locally for both
+verification and registration. The live approval must still match the signed receipt.
 
 ```bash
 bash scripts/register-design-gateway.sh "$BUILDER" "$RUN.$ATTEMPT" "$DIGEST" "$SIGNED" --verify
 ```
 
 This checks the approval, signatures, reconstructed receipts, successful
-publish attempt and archive readback step. Clear the temporary builder
-variable after verification. For approved registration only, run the same
+publish attempt and archive readback step. Clear both temporary repository
+variables after verification. For approved registration only, run the same
 command with `--register` and pipe a single newline-terminated one-day Orbit
 token on stdin from its issuing process. Never put the token in arguments,
 logs or a repository. The script repeats verification and checks the token
@@ -481,6 +628,10 @@ hash against Orbit for exactly `build`, environment `test` and application
 on success or failure and confirm revocation via `orbit tokens list`. Retain
 the release ID and verify the source, digest and
 `nexu-io/od-platform:<signed-run>.<signed-attempt>:test-only` in Orbit.
+The environment status reader accepts this receipt only for the fixed Test
+application and origin with the exact Design ref, pinned source, matching run
+URL and digest-only gateway image. It reads the desired inventory from the
+isolated prefix and blocks promotion even when all status layers match.
 No Orbit credential enters the branch workflow. Neither step deploys or writes pointers.
 
 #### Preserve shell assets on rollback

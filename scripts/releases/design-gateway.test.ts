@@ -11,29 +11,42 @@ import { expect, it } from "vitest";
 import { checkWorkflows } from "../check-workflow-permissions.ts";
 
 const read = (file: string) => readFileSync(".github/workflows/" + file, "utf8");
-const source = "56f2455798f01f40381ea32d720c972c00a319b1";
-const tree = "b2b1f6287666c30ec5758bc246def41ec30f934b";
+const source = "c2c008bf3afd1cfe26bc81d0f63aaa53638b1a9f";
+const tree = "f4981a60562caab05f5adf93dd609acfc95fde0a";
 const builder = "a".repeat(40);
 const name = "feat/design-gateway";
 const approval = {
   state: "APPROVED",
-  databaseId: 6420895625,
+  databaseId: 7000000123,
   author: { login: "open-design-crew" },
-  commit: { oid: source },
+  commit: { oid: builder },
 };
 const reviews = { nodes: [approval], pageInfo: { hasNextPage: false } };
-const parents = { totalCount: 1, nodes: [{ oid: source, tree: { oid: tree } }] };
+const target = { oid: builder, tree: { oid: "b".repeat(40) } };
+const tip = { oid: "c".repeat(40), tree: target.tree };
+const commits = {
+  pageInfo: { hasNextPage: false },
+  nodes: [{ commit: { oid: source, tree: { oid: tree } } }, { commit: tip }],
+};
+const sync = {
+  state: "MERGED",
+  baseRefName: name,
+  headRefOid: tip.oid,
+  headRepository: { nameWithOwner: "nexu-io/od-platform" },
+  mergeCommit: target,
+  commits,
+};
 const pr = {
   state: "OPEN",
   isDraft: false,
   baseRefName: "feat/design-release",
-  headRef: { name, target: { oid: builder, parents } },
+  headRef: { name, target },
   headRepository: { nameWithOwner: "nexu-io/od-platform" },
   reviewDecision: "APPROVED",
   latestOpinionatedReviews: reviews,
 };
-function run(command: string, patch = {}, env = {}) {
-  const data = { repository: { pullRequest: { ...pr, ...patch } } };
+function run(command: string, patch = {}, env = {}, merge = {}) {
+  const data = { repository: { sync: { ...sync, ...merge }, pullRequest: { ...pr, ...patch } } };
   return spawnSync(
     "bash",
     ["-ec", 'gh() { echo "$FIXTURE"; }; source scripts/lib/design-gateway.sh; ' + command],
@@ -43,6 +56,7 @@ function run(command: string, patch = {}, env = {}) {
         PATH: "/usr/bin:/bin",
         FIXTURE: JSON.stringify({ data }),
         SOURCE: source,
+        REVIEW_ID: String(approval.databaseId),
         GITHUB_SHA: builder,
         GITHUB_REF: "refs/heads/" + name,
         BUILDER: builder,
@@ -52,19 +66,15 @@ function run(command: string, patch = {}, env = {}) {
   );
 }
 
-it("requires the pinned builder directly above the Odcrew-approved source and tree", () => {
+it("requires the pinned source in the merged tree and a fresh Odcrew approval of that builder", () => {
   expect(run("design_review").status).toBe(0);
   for (const patch of [
     { state: "CLOSED" },
     { isDraft: true },
     { reviewDecision: "CHANGES_REQUESTED" },
     { headRepository: { nameWithOwner: "fork/od-platform" } },
-    { headRef: { name, target: { oid: source, parents } } },
-    ...[{ totalCount: 2 }, { nodes: [{ oid: source, tree: { oid: builder } }] }, { nodes: [] }].map(
-      (change) => ({
-        headRef: { name, target: { oid: builder, parents: { ...parents, ...change } } },
-      }),
-    ),
+    { headRef: { name, target: { ...target, oid: source } } },
+    { headRef: { name, target: { ...target, tree: { oid: source } } } },
     ...[
       { pageInfo: { hasNextPage: true } },
       { nodes: [] },
@@ -72,13 +82,42 @@ it("requires the pinned builder directly above the Odcrew-approved source and tr
       ...[
         { state: "DISMISSED" },
         { databaseId: 42 },
-        { commit: { oid: builder } },
+        { commit: { oid: source } },
         { author: { login: "other" } },
       ].map((change) => ({ nodes: [{ ...approval, ...change }] })),
     ].map((change) => ({ latestOpinionatedReviews: { ...reviews, ...change } })),
   ])
     expect(run("design_review", patch).status).not.toBe(0);
-  for (const env of [{ SOURCE: builder }, { BUILDER: source }, { GITHUB_REF: "refs/heads/main" }])
+  for (const merge of [
+    { state: "OPEN" },
+    { baseRefName: "main" },
+    { headRepository: { nameWithOwner: "fork/od-platform" } },
+    { headRefOid: builder },
+    { mergeCommit: { ...target, oid: source } },
+    { mergeCommit: { ...target, tree: { oid: source } } },
+    { commits: { ...commits, pageInfo: { hasNextPage: true } } },
+    { commits: { ...commits, nodes: [{ commit: tip }] } },
+    {
+      commits: {
+        ...commits,
+        nodes: [{ commit: { oid: source, tree: target.tree } }, { commit: tip }],
+      },
+    },
+    {
+      commits: {
+        ...commits,
+        nodes: [commits.nodes[0], { commit: { ...tip, tree: { oid: tree } } }],
+      },
+    },
+  ])
+    expect(run("design_review", {}, {}, merge).status).not.toBe(0);
+  for (const env of [
+    { REVIEW_ID: "" },
+    { REVIEW_ID: "6420895625" },
+    { SOURCE: builder },
+    { BUILDER: source },
+    { GITHUB_REF: "refs/heads/main" },
+  ])
     expect(run("design_review", {}, env).status).not.toBe(0);
 });
 
@@ -106,6 +145,8 @@ it("binds both receipts to the actual host, source, shell, builder, run and dige
     host: "apps-test.powerformer.net",
     sourceRef: "refs/heads/" + name,
     sourceSha: source,
+    sourceTree: tree,
+    reviewId: String(approval.databaseId),
     builder,
     digest: image,
     run: "42.1",
@@ -194,7 +235,8 @@ it("admits only the verified successful Test build and scoped credential before 
           FIXTURE_REF: "refs/heads/" + name,
           VERIFY: resolve("scripts/fixtures/attestation/gh"),
           TOKENS: JSON.stringify({ items: [{ ...credential, ...token }] }),
-          REVIEW: JSON.stringify({ data: { repository: { pullRequest: pr } } }),
+          OD_DESIGN_TEST_GATEWAY_REVIEW_ID: String(approval.databaseId),
+          REVIEW: JSON.stringify({ data: { repository: { sync, pullRequest: pr } } }),
           RUN: JSON.stringify({
             event: "workflow_dispatch",
             head_sha: builder,
@@ -208,6 +250,7 @@ it("admits only the verified successful Test build and scoped credential before 
       },
     );
   for (const env of [
+    { OD_DESIGN_TEST_GATEWAY_REVIEW_ID: "6420895625" },
     { FIXTURE_SOURCE: source },
     { FIXTURE_REF: "refs/heads/main" },
     { JOBS: "{}" },
@@ -268,6 +311,9 @@ it("separates Motion composition, Test signing and archival from Orbit and main"
     expect(flow).not.toMatch(
       /secrets\.|orbit-test|refs\/heads\/main|set-pointer|OD_PROD_REMOTE_HOST/,
     );
+  for (const flow of [text, archive])
+    expect(flow).toContain("REVIEW_ID: ${{ vars.OD_DESIGN_TEST_GATEWAY_REVIEW_ID }}");
+  expect(text).toContain("git rev-parse 'HEAD^{tree}'");
   expect(text).toContain("OD_MOTION_TARBALL=.compose/motion.tgz");
   expect(text).toContain('test "$REGISTER" = false');
   expect(text).toContain('tag="$IMAGE:test-only-feat-design-gateway-$SOURCE"');

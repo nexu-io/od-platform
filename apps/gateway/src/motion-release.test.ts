@@ -1,3 +1,4 @@
+import { production } from "../../../registry/production-release.ts";
 import { STAGING_GAME_SERVICE } from "../../../registry/staging-release.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -46,6 +47,29 @@ const remoteLoading = { ...loading, html: '<div role="status">Remote opening…<
 function modulePreloads(markup: string) {
   return [...markup.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map(([, href]) => href);
 }
+
+it.each([
+  ["prod", "local"],
+  ["test", production.table],
+  ["test", " arn:aws:dynamodb:us-east-1:186593931982:table/" + production.table + " "],
+])("blocks legacy production writes via %s and %s before AWS", (env, table) => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "scripts/releases/motion-release.ts",
+      "activate",
+      "--environment",
+      env,
+      "--table",
+      table,
+      "--region",
+      production.region,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Use the dedicated production release CLI");
+});
 
 it("rejects installation of a release with an accidental source map", async () => {
   using temp = tempDirectory("od-motion-public-map-");

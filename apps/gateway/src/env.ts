@@ -42,14 +42,22 @@ function productionSettings() {
   const env = process.env;
   const enabled = env.OD_PROD_APP_DELIVERY;
   const token = env.AWS_WEB_IDENTITY_TOKEN_FILE;
+  const auxiliaryRoles = [env.OD_PR_PREVIEW_ROLE_ARN, env.OD_FEATURE_DDB_READ_ROLE_ARN];
+  if (
+    env.OD_ASSET_ARCHIVE_BUCKET?.trim() === production.bucket ||
+    [env.AWS_ROLE_ARN, env.OD_POINTER_DDB_READ_ROLE_ARN, ...auxiliaryRoles].some(
+      (role) => role?.trim() === production.archiveReader,
+    )
+  )
+    throw new Error("Invalid use of production app archive settings");
   if (enabled === undefined || enabled === "0") {
     if (
       env.OD_POINTER_DDB_TABLE?.trim() === production.table ||
       env.OD_POINTER_DDB_TABLE?.trim().endsWith("/" + production.table) ||
       env.OD_POINTER_DDB_READ_ROLE_ARN?.trim() === production.pointerReader ||
       (env.OD_DEPLOYMENT_ENV !== "prod" &&
-        (env.AWS_ROLE_ARN?.trim() === production.archiveReader ||
-          env.OD_ASSET_ARCHIVE_BUCKET?.trim() === production.bucket))
+        (env.AWS_ROLE_ARN?.trim() === production.shellReader ||
+          env.OD_ASSET_ARCHIVE_BUCKET?.trim() === production.shellBucket))
     )
       throw new Error("Production readers require explicit production delivery");
     return;
@@ -58,9 +66,9 @@ function productionSettings() {
     enabled !== "1" ||
     env.OD_DEPLOYMENT_ENV !== "prod" ||
     env.OD_APP_ARCHIVE_PREFIX !== production.prefix ||
-    env.OD_ASSET_ARCHIVE_BUCKET !== production.bucket ||
+    env.OD_ASSET_ARCHIVE_BUCKET !== production.shellBucket ||
     env.OD_ASSET_ARCHIVE_REGION !== production.region ||
-    env.AWS_ROLE_ARN !== production.archiveReader ||
+    env.AWS_ROLE_ARN !== production.shellReader ||
     !token?.startsWith("/") ||
     token.trim() !== token ||
     env.AWS_PROFILE !== undefined ||
@@ -72,9 +80,9 @@ function productionSettings() {
     env.OD_APP_STORE !== undefined ||
     env.OD_MOTION_STORE !== undefined ||
     env.OD_FEATURE_DDB_TABLE?.trim() === production.table ||
-    [env.OD_PR_PREVIEW_ROLE_ARN, env.OD_FEATURE_DDB_READ_ROLE_ARN].some(
+    auxiliaryRoles.some(
       (role) =>
-        role?.trim() === production.archiveReader || role?.trim() === production.pointerReader,
+        role?.trim() === production.shellReader || role?.trim() === production.pointerReader,
     ) ||
     env.OD_OGSD_GAME_MOUNT === "1" ||
     env.OD_TRAFFIC_DRILL_ENABLED === "1" ||
@@ -136,19 +144,21 @@ export function readPreviewSettings() {
   };
 }
 
+function isDnsHostname(host: string) {
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+  return (
+    host.length <= 253 &&
+    /\.[a-z][a-z0-9-]*$/u.test(host) &&
+    host.split(".").every((part) => label.test(part))
+  );
+}
+
 export function readResponseHeaderHosts() {
   const value = process.env.OD_RESPONSE_HEADER_HOSTS?.trim();
   if (!value) return new Set<string>();
   const hosts = value.split(",").map((host) => host.trim().toLowerCase());
-  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-  for (const host of hosts) {
-    if (
-      host.length > 253 ||
-      !/\.[a-z][a-z0-9-]*$/u.test(host) ||
-      !host.split(".").every((part) => label.test(part))
-    )
-      throw new Error("OD_RESPONSE_HEADER_HOSTS requires exact DNS hostnames");
-  }
+  if (!hosts.every(isDnsHostname))
+    throw new Error("OD_RESPONSE_HEADER_HOSTS requires exact DNS hostnames");
   return new Set(hosts);
 }
 
@@ -181,15 +191,22 @@ const DOCUMENT_HEADERS = [
   ["X-Content-Type-Options", "OD_CONTENT_TYPE_OPTIONS", "nosniff"],
 ] as const;
 
+function parseCanonicalOrigin(origin: string) {
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin)) return;
+  const url = URL.parse(origin);
+  return url?.origin === origin ? url : undefined;
+}
+
+function isMotionMediaOrigin(origin: string) {
+  const url = parseCanonicalOrigin(origin);
+  return !!url && isDnsHostname(url.hostname) && origin !== overlay.motionStorage;
+}
+
 function readProductOrigin(
   name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_ORIGIN" | "OD_DESIGN_PREVIEW_ORIGIN",
 ) {
   const origin = process.env[name]?.trim();
-  if (
-    origin &&
-    (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin) ||
-      URL.parse(origin)?.origin !== origin)
-  )
+  if (origin && !parseCanonicalOrigin(origin))
     throw new Error(name + " requires one canonical HTTPS DNS origin");
   return origin;
 }
@@ -271,7 +288,7 @@ export function readPort(): number {
   throw new Error(`PORT must be an integer from 1 to 65535, got ${JSON.stringify(value)}`);
 }
 
-export function readShutdownTimeout(): number {
+function readShutdownTimeout(): number {
   const value = process.env.OD_SHUTDOWN_TIMEOUT_MS;
   if (value === undefined) return 25_000;
   if (/^[1-9][0-9]{0,9}$/.test(value) && Number(value) <= 2_147_483_647) return Number(value);
@@ -280,9 +297,21 @@ export function readShutdownTimeout(): number {
   );
 }
 
+export function readShutdownSettings() {
+  const timeout = readShutdownTimeout();
+  const value = process.env.OD_SHUTDOWN_DELAY_MS ?? "0";
+  if (!/^(?:0|[1-9][0-9]{0,4})$/u.test(value))
+    throw new Error("OD_SHUTDOWN_DELAY_MS must be a non-negative decimal integer");
+  const delay = Number(value);
+  // The chart reserves 15 seconds for preStop and 5 for exit within a 105-second grace period.
+  if (delay > 0 && delay + timeout > 85_000)
+    throw new Error("OD_SHUTDOWN_DELAY_MS plus OD_SHUTDOWN_TIMEOUT_MS must not exceed 85000");
+  return { delay, timeout };
+}
+
 /** Optional archive bucket and its AWS region. EKS supplies the web identity settings. */
 export function readArchiveSettings() {
-  productionSettings();
+  const prod = productionSettings();
   const bucket = process.env.OD_ASSET_ARCHIVE_BUCKET;
   const region = process.env.OD_ASSET_ARCHIVE_REGION;
   const roleArn = process.env.AWS_ROLE_ARN;
@@ -325,6 +354,7 @@ export function readArchiveSettings() {
     region,
     roleArn,
     webIdentityTokenFile,
+    ...(prod && { appArchive: { bucket: production.bucket, roleArn: production.archiveReader } }),
     concurrencyLimit: archiveInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
     queueLimit: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
     queueTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
@@ -586,7 +616,7 @@ export function readMotionMount() {
     exitOrigin,
     gameService,
     ...((enabled === "1" || cover === "1") && { ogsdGame: true }),
-    ...(cover === "1" && { testOverlay: true }),
+    ...(cover === "1" && { testOverlay: true, motionMediaOrigins: [overlay.motionStorage] }),
   };
 }
 
@@ -703,7 +733,13 @@ export function readProductionSite() {
   const chain = OD_PROD_PROXY_CHAIN ? OD_PROD_PROXY_CHAIN.split(";") : [];
   if ((test || motion || game || forward) && (!chain.length || chain.length > 8))
     throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
+  const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
+    ...(!test &&
+      motion &&
+      media?.every(isMotionMediaOrigin) && {
+        motionMediaOrigins: media,
+      }),
     ...(test && { test: true as const }),
     ...(accountRollout && { accountRollout: true as const }),
     ...(test && env.OD_DESIGN_SIGNING_SITE === "shared-test" && { design: true as const }),

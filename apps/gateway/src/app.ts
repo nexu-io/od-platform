@@ -147,6 +147,7 @@ export interface GatewayOptions {
   shellHeaders?: ShellHeaders;
   campaignsPath?: string | URL;
   campaignClock?: () => number;
+  isShuttingDown?: () => boolean;
   isDraining?: () => boolean;
   fetch?: typeof fetchWithHost;
   upstreamTimeoutMs?: number;
@@ -446,7 +447,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   app.get(READY_PATH, (c) => {
     noteGatewayRoute(c);
     c.header("Cache-Control", "no-store");
-    if (options.isDraining?.()) {
+    if (options.isShuttingDown?.() || options.isDraining?.()) {
       c.header("Connection", "close");
       return c.json({ ok: false }, 503);
     }

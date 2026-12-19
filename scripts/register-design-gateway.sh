@@ -2,21 +2,22 @@
 set -euo pipefail
 umask 077
 
-BUILDER=${1:?expected the reviewed workflow squash}
+BUILDER=${1:?expected the reviewed workflow commit}
 BUILD=${2:?expected run.attempt}
 DIGEST=${3:?expected the image digest}
 signed=${4:?expected the downloaded receipt directory}
 [[ "$BUILDER" =~ ^[0-9a-f]{40}$ && "$BUILD" =~ ^[1-9][0-9]*\.[1-9][0-9]*$ &&
    "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$#" == 5 && ( "$5" == --verify || "$5" == --register ) ]]
-SOURCE=56f2455798f01f40381ea32d720c972c00a319b1
+REVIEW_ID=${OD_DESIGN_TEST_GATEWAY_REVIEW_ID:?expected the approved review ID}
 GITHUB_REF=refs/heads/feat/design-gateway
 GITHUB_SHA=$BUILDER
 repo=nexu-io/od-platform
 run=${BUILD%.*}
-app=app_3c25fc36b31149c5a31a993e0ab9ba64
+source "$(dirname "$0")/lib/design-gateway.sh"
+SOURCE=$design_source
+app=$(jq -er .appId "$design_pin")
 work=$(mktemp -d "${TMPDIR:?}/design-register.XXXXXXXX")
 trap 'unlink "$work/test-only.json" 2>/dev/null || true; unlink "$work/image.txt" 2>/dev/null || true; rmdir "$work"' EXIT
-source "$(dirname "$0")/lib/design-gateway.sh"
 design_review
 verify_design_subjects "$DIGEST" "$BUILD" "$signed" "$work"
 gh api "repos/$repo/actions/runs/$run" | jq -e --arg builder "$BUILDER" '

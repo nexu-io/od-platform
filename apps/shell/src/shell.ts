@@ -107,7 +107,11 @@ export interface Shell {
     options?: { productRoute: boolean },
   ): string | null;
   /** Capability providers bound to one product; a new set for each mount. */
-  providersFor(product: string, guardActive?: () => boolean): HostCapabilityProvider[];
+  providersFor(
+    product: string,
+    guardActive?: () => boolean,
+    lifetime?: AbortSignal,
+  ): HostCapabilityProvider[];
   /** Restores the default title if `product` set the current one. */
   resetTitle(product: string): void;
 }
@@ -448,7 +452,7 @@ export function createShell(options: ShellOptions): Shell {
       }
       return null;
     },
-    providersFor(product, guardActive = () => true) {
+    providersFor(product, guardActive = () => true, lifetime) {
       const host: ChromeHost = {
         navigate: (to, { replace }) => shell.navigation.navigate(to, { replace }),
         back: (fallback) => shell.navigation.back(fallback),
@@ -470,6 +474,8 @@ export function createShell(options: ShellOptions): Shell {
           if (guardActive()) guards.set(product, guard, id);
         },
         requestSignIn: session.requestSignIn,
+        ...(product === GAME_PRODUCT &&
+          session.popupSignIn && { popupSignIn: session.popupSignIn }),
         confirmLeave: (requestId) => guardActive() && guards.confirm(product, requestId),
       };
       return [
@@ -494,7 +500,7 @@ export function createShell(options: ShellOptions): Shell {
         storageProvider(
           persistence.forProduct(product, storageSettings.get(product)?.schemaVersion),
         ),
-        chromeProvider(host),
+        chromeProvider(host, lifetime),
         projectsProvider(shell.projects, guardActive),
       ];
     },

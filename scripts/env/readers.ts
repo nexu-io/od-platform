@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import design from "../lib/design-gateway.json" with { type: "json" };
 import type { Readers } from "./types.ts";
 
 const execute = promisify(execFile);
@@ -75,11 +76,11 @@ export function liveReaders(directory: string | undefined): Readers {
         return { failed: true };
       }
     },
-    archive: (config, digest) =>
+    archive: (config, digest, fixedDesign) =>
       json("aws", [
         "s3",
         "cp",
-        `s3://${config.bucket}/assets/.od-releases/${digest}/manifest.json`,
+        `s3://${config.bucket}/${fixedDesign ? "fixed-design-shell/test/" + design.source + "/" : ""}assets/.od-releases/${digest}/manifest.json`,
         "-",
         "--region",
         config.region,

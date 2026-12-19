@@ -1,6 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { useLocation } from "react-router";
-import { motionExit } from "../routing/motion.ts";
+import { motionExit, motionGuestPage } from "../routing/motion.ts";
 import { authorizationReturn } from "../session/mounted-session.ts";
 import { sessionUnavailableMessage } from "../session/session.ts";
 import { useShell, useShellLanguage } from "./context.ts";
@@ -8,14 +7,14 @@ import { Frame } from "./Frame.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function MountedFrame() {
-  const { session, mount, navigation } = useShell();
+  const { session, mount, navigation, history } = useShell();
   const { pair, loading, busy, account, message } = useSyncExternalStore(
     session.subscribe,
     session.snapshot,
   );
   const { t } = useShellLanguage();
-  const current = useLocation();
-  const href = current.pathname + current.search + current.hash;
+  const href = useSyncExternalStore(history.subscribe, history.href);
+  const current = new URL(href, location.origin);
   const alias = mount && motionExit(mount, href, href);
   const ready = !loading && pair === "matched" && account.state === "signed-in";
   const authorize = ready && mount && authorizationReturn(mount, current.search);
@@ -30,6 +29,12 @@ export function MountedFrame() {
       </div>
     );
   if (ready) return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
+  if (
+    pair === "game_signed_out" &&
+    account.state === "signed-out" &&
+    motionGuestPage(current.pathname, current.search, current.hash)
+  )
+    return <Frame key="guest" />;
   if (pair === "previous_account_project" && mount)
     return (
       <main className="od-frame od-route-notice od:content-center">

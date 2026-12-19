@@ -3,6 +3,7 @@ import { observeMount } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
+import { failure } from "./game-session-response.ts";
 import { invalidServicePath, laneSession, publicAsset, publicService } from "./lane-session.ts";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { OFREP_BULK_PATH } from "../../../registry/feature-protocol.ts";
@@ -121,6 +122,15 @@ function sessionRoute(path: string, mount: MotionMount) {
     return path.slice(mount.shellAssetPrefix.length);
 }
 
+function allowedMediaRedirect(response: Response, mount: MotionMount) {
+  if (response.status !== 302 || !mount.motionMediaOrigins?.length) return false;
+  const location = response.headers.get("location");
+  if (!location || !/^https:\/\/[^/?#@]+\//iu.test(location) || /[\\,\s#]/u.test(location))
+    return false;
+  const url = URL.parse(location);
+  return !!url && url.protocol === "https:" && mount.motionMediaOrigins.includes(url.origin);
+}
+
 export function mountedService(
   mount: MotionMount,
   motionService: string,
@@ -142,7 +152,7 @@ export function mountedService(
       trace ? (request) => trace.probe(request, mount.gameService, upstream) : upstream,
     );
     trace?.finishGate();
-    if (result) {
+    if (result && typeof result !== "string") {
       result.headers.set("X-Content-Type-Options", "nosniff");
       result.headers.set("X-Frame-Options", "DENY");
       result.headers.set("Referrer-Policy", "no-referrer");
@@ -150,11 +160,21 @@ export function mountedService(
     }
     const response = await (trace ? trace.forward(c.req.raw, () => forward(c)) : forward(c));
     if (
-      mount.production &&
-      (!service ||
-        !publicAsset(service, c.req.method) ||
-        response.headers.has("set-cookie") ||
-        response.status >= 400)
+      result &&
+      ((response.status >= 300 && response.status < 400) || response.headers.has("location")) &&
+      !(result === "guest-media" && allowedMediaRedirect(response, mount))
+    ) {
+      await response.body?.cancel();
+      return failure(502);
+    }
+    if (result === "guest-media") response.headers.delete("set-cookie");
+    if (
+      (result === "guest-media" && response.status === 302) ||
+      (mount.production &&
+        (!service ||
+          !publicAsset(service, c.req.method) ||
+          response.headers.has("set-cookie") ||
+          response.status >= 400))
     )
       response.headers.set("Cache-Control", "private, no-store");
     mountResponseCookies(response.headers, mount.mountBase, service, c.req.method);

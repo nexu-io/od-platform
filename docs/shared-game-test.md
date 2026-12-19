@@ -139,12 +139,9 @@ hosts, admission, certificates, shared services or any production uncertainty.
 2. **Game, 10–25 min per build.** Retain two distinct approved compatible signed graphs.
    Dispatch [Build signed fixed Test App](../.github/workflows/build-test-app.yml) on
    platform main with `app=game` and the exact reviewed 40-character tip from
-   `git ls-remote --exit-code https://github.com/nexu-io/opengame.git refs/heads/pilot/mfe`.
-   Before squash use the live approved tip. After squash use the frozen pilot tip
-   while [registration](../registry/test-app-builds.json) still names it. Record both
-   SHAs and compare its tree and hosted build inputs with the Game main candidate.
-   Resolve drift before use. A new main SHA requires a separately reviewed registration
-   change and the then-current main tip. Stop if the registered ref disappears.
+   `git ls-remote --exit-code https://github.com/nexu-io/opengame.git refs/heads/main`.
+   If the [registered branch](../registry/test-app-builds.json) advances before the
+   workflow checks it, review the new tip before retrying. Stop if the ref disappears.
    Retain an already attested fallback from when its source was eligible. Record both
    builder SHAs, source SHAs, workflow runs, versions and descriptor hashes.
 3. **Stage, 10–20 min.** Keep ingress direct. Bring up the isolated API and gateway,

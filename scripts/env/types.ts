@@ -46,7 +46,7 @@ export interface Readers {
   kube(config: Environment, namespace: string, args: string[]): Promise<unknown>;
   header(url: string): Promise<unknown>;
   registry(url: string): Promise<unknown>;
-  archive(config: Archive, digest: string): Promise<unknown>;
+  archive(config: Archive, digest: string, fixedDesign: boolean): Promise<unknown>;
   evidence(scope: Scope, name: string): Promise<unknown>;
   now(): number;
 }

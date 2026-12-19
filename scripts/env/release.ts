@@ -73,8 +73,12 @@ export async function readArchive(
   config: Environment,
   image: string | null,
   pkg: string,
+  fixedDesign = false,
 ) {
-  const raw = image && config.archive ? record(await readers.archive(config.archive, image)) : {};
+  const raw =
+    image && config.archive
+      ? record(await readers.archive(config.archive, image, fixedDesign))
+      : {};
   const inventory = manifest(raw, pkg);
   const valid = Boolean(
     image && raw.releaseId === image && inventory?.frontend && inventory.apiBaseline,

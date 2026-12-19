@@ -13,6 +13,7 @@ import type { GatewayOptions } from "./app.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import { clientIp } from "./game-full-site.ts";
 import { allowsGuest, lookupIdentity, readIdentity, upstreamHeaders } from "./game-oidc.ts";
+import { gameFileHeaders, gameFileResponse } from "./game-files.ts";
 import { gameInput } from "./game-oidc-input.ts";
 import { gameResponse, gameTarget } from "./game-oidc-routes.ts";
 import { boundedJson, failure, ownerMismatch } from "./game-session-response.ts";
@@ -26,7 +27,7 @@ const billing = "/motion-api/account/summary";
 const runtime = "/cloud-api/games/runtime-config";
 const tickets = "/cloud-api/super-agent/uploads/tickets";
 
-function route(url: URL, method: string, paired: boolean) {
+function route(url: URL, method: string, paired: boolean, dest: string | null) {
   const dual = url.pathname.startsWith(ogsdDual + "/");
   if (dual && !paired) return;
   if (dual) url.pathname = url.pathname.slice(ogsdDual.length);
@@ -37,34 +38,7 @@ function route(url: URL, method: string, paired: boolean) {
   if (method === "GET" && path === "/account/summary") return summary;
   if (method === "POST" && path === "/account/workspaces/switch") return "/motion-api" + path;
   if (/^\/(?:model-catalog|games\/model-preview-ticket)(?:\/|$)/u.test(path)) return;
-  if ((method === "GET" || method === "HEAD") && !path.startsWith("/games/locales/")) {
-    const [, publication, extension] = playImagePath.exec(path) ?? [];
-    if (extension && (method === "GET" || publication))
-      return {
-        target: "/cloud-api" + path,
-        type: "image/" + (extension === "jpg" ? "jpeg" : extension),
-      };
-  }
-  return gameTarget(url, method);
-}
-
-const playImagePath =
-  /^\/games\/[\w~-]+\/play\/(?:~t\/[\w-]+(?:\.[\w-]+)?\/)?(?:\.publication\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/)?(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(webp|png|jpe?g|gif|avif)$/u;
-
-async function playImage(response: Response, type: string) {
-  const media = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (response.status !== 200 || media !== type || response.headers.has("location")) {
-    await response.body?.cancel();
-    return failure(response.status >= 400 ? response.status : 502);
-  }
-  return new Response(response.body, {
-    headers: {
-      "content-type": type,
-      "cache-control": "private, no-store",
-      "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-    },
-  });
+  return gameTarget(url, method, dest);
 }
 
 async function checkedResponse(
@@ -132,10 +106,10 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           )))
     )
       return failure(403);
-    const operation = route(url, method, paired);
+    const operation = route(url, method, paired, headers.get("sec-fetch-dest"));
     if (!operation) return failure(404);
-    const { target, type } =
-      typeof operation === "string" ? { target: operation, type: undefined } : operation;
+    const target = typeof operation === "string" ? operation : operation.target;
+    const file = typeof operation === "string" ? undefined : operation;
     const dual = paired && dualGamePath(url.pathname);
     const locale = target.startsWith("/cloud-api/games/locales/");
     const write = method !== "GET" && method !== "HEAD";
@@ -151,7 +125,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     if (!game || (dual && !motion)) return failure(400);
     const anonymous =
       locale ||
-      (type && !game.present) ||
+      (file?.guest && !game.present) ||
       (!write &&
         allowsGuest(method, target, { hasGame: game.present, hasMotion: false }, url.searchParams));
     const deadline = new AbortController();
@@ -207,6 +181,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
         locale ? undefined : headers,
         host,
       );
+      if (file) gameFileHeaders(headers, forwarded);
       const ip = incoming && options.ogsdTrusted && clientIp(incoming, options.ogsdTrusted);
       if (ip) {
         forwarded.set("x-forwarded-for", ip);
@@ -215,16 +190,16 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
         if (target === runtime && country && /^[A-Z]{2}$/u.test(country))
           forwarded.set("cf-ipcountry", country);
       }
-      const response = await send(
-        new Request(settings.service + target + url.search, {
-          method,
-          headers: forwarded,
-          redirect: "manual",
-          signal,
-          ...(body && { body, duplex: "half" }),
-        }),
-      );
-      if (type) return await playImage(response, type);
+      const outbound = new Request(settings.service + target + url.search, {
+        method,
+        headers: forwarded,
+        redirect: "manual",
+        signal,
+        ...(body && { body, duplex: "half" }),
+      });
+      if (file)
+        return await gameFileResponse(send, outbound, file.type, settings.storage, settings.bucket);
+      const response = await send(outbound);
       return await checkedResponse(
         response,
         target,

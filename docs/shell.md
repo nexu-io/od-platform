@@ -76,12 +76,57 @@ existing import map hashes in enforced policies intact.
 
 Each shell document receives a fresh nonce on the before-paint theme script, critical
 host style, generated import map and validated startup stylesheet when present.
-The trial rejects inline style attributes in reports, allows same-origin connections
+The default trial rejects inline style attributes in reports, allows same-origin connections
 and workers, and reports frames by default. On fixed Test, the OIDC Game document allows
 images, media and fonts from `https://releases.open-design.ai`, inline data images and
 the fixed gameplay frame. Use browser violation events to check integrations
 such as One Tap, playback and isolated previews before approving any additional sources.
 The policy has no reporting endpoint and sends no violation data off the page.
+
+### Shared-site Motion reports
+
+On mounted Motion pages at the shared Test or production origin, the trial also
+allows catalog media and sandboxed guide resources under `https://r.open-design.ai/files/`,
+data images, same-origin and blob frames, and only the site's own sign-in service.
+Connections include the Tracert events endpoint and the OpenMotion GitHub
+repository endpoint used for the star count. Storage and preview settings
+still apply independently.
+
+External guide scripts are limited to two exact content-addressed paths in
+`registry/motion-csp.json`. Never grant script access to the entire files directory.
+The first inline hash covers the catalog HTML's `data-motion-escape-bridge`.
+Verify the source document, both external scripts and that inline hash locally
+from the repository root with Node. This reads public files without executing them.
+
+```js
+import { createHash } from "node:crypto";
+import policy from "./registry/motion-csp.json" with { type: "json" };
+import assert from "node:assert/strict";
+
+async function read(file) {
+  const response = await fetch(policy.guideFiles + file, { redirect: "error" });
+  assert(response.ok);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), file);
+  return bytes.toString();
+}
+const html = await read("4ca1de84c4347f5a12d58fc351105d9285431a260709b2b30a988d619523ea57");
+for (const file of policy.guideScriptFiles) {
+  assert(html.includes(`<script src="${policy.guideFiles}${file}"`));
+  await read(file);
+}
+const bridge = html.split("<script data-motion-escape-bridge>")[1].split("</script>")[0];
+assert.equal(createHash("sha256").update(bridge).digest("base64"), policy.guideScriptHashes[0]);
+```
+
+The guide's blob and srcdoc frames inherit the document policy. They set a
+resource base and per-template style attributes. Only style attributes permit
+inline values. The guide's fixed inline elements use SHA-256 hashes. When
+updating the guide viewer, check the text content of its escape bridge and
+both collapsed and expanded appearance scripts, plus the injected stylesheet
+from OpenMotion's `templateMotionGuideDocument.ts`. Verify both frames with
+browser violation events. Keep unrecognized script text reportable. The
+gateway leaves enforced policies and the iframe sandbox unchanged.
 
 ### Optional Game model viewer and signed storage
 
@@ -94,7 +139,7 @@ The gateway does not deploy a viewer or grant access to private objects.
 
 Use `OD_GAME_STORAGE_ORIGIN` for the exact public HTTPS origin used by Game
 to sign uploads and downloads. The gateway adds it only to Game's report-only
-`connect-src`. Leaving it unset adds no source. The legacy policy already
+`connect-src` and `media-src` directives. Leaving it unset adds no source and blocks mounted export redirects. The legacy policy already
 allows HTTPS connections generally. Storage CORS belongs to Game, including
 PUT for chat and GET with `X-Game-Export-Proof` for the 60-second export ticket.
 
@@ -222,7 +267,31 @@ lookups. The gateway forwards a business request at most once.
 The shared `om:account-change` key also changes when a settings tab hydrates an existing
 account. A revision with `signedOut: false` triggers a background check, as do peer login and
 workspace notices. Theme and locale writes leave the editor alone. The shell still locks on
-explicit logout, pending host switches, HTTP 401 and HTTP 403 owner mismatches.
+explicit logout, pending host switches, HTTP 401 in a signed-in frame and HTTP 403 owner mismatches.
+
+When the gateway confirms `game_signed_out`, the shell can mount Motion with
+`guestMode: true` at `/motion` and `/motion/assets`. The shell checks the current browser
+address even after Motion pushes or replaces a history entry. Editor links, legacy route
+selectors (including `editor`, `template` and `embed`) and authorization returns still
+require sign-in. Public GET and HEAD requests to `/motion/_svc/api/motion/runtime-config`
+carry no credentials. The gateway returns 502 for any 3xx status or `Location` header there.
+
+The catalog's `/motion/_svc/api/templates/:id/poster` and `/motion/_svc/api/templates/:id/preview`
+preserve normal paired-session forwarding for signed-in users. Only `game_signed_out`
+permits credential-free GET and HEAD. For those requests the gateway accepts a redirect
+only as a 302 to an exact configured HTTPS origin. It strips response cookies and prevents
+caching of the redirect. Other 3xx responses and unexpected `Location` headers return 502.
+Never log the redirect destination or its query.
+
+The shared Test site uses `motionStorage` from `registry/game-test-overlay.json`.
+For production set `OD_MOTION_MEDIA_ORIGINS` to a comma-separated list of the Motion
+storage or CDN origins for that environment. Use canonical HTTPS DNS origins without
+paths, wildcards or trailing slashes. A missing or invalid list disables guest redirects.
+The Test storage origin is never valid in the production list.
+
+Template source, project previews and other private reads still require matching sessions.
+A repeated `401 game_signed_out` leaves the guest frame in place.
+Signing in replaces it with a frame scoped to the verified account and workspace.
 
 For [opted-in products](contract.md#12-mount-entry), a reported 503 starts the same background
 check. If verification is temporarily unavailable, the shell keeps local work mounted and
@@ -423,6 +492,9 @@ page makes these calls directly through `services.product`.
 | One Tap                                                                  | UI control | `POST <services.auth>/one-tap/challenge`, then `POST <services.auth>/one-tap`. For Free and Go accounts with Pricing configured, the destination can use `GET <services.auth>/upgrade-handoff`. |
 | Sign out                                                                 | UI control | `POST <services.auth>/logout`. Confirmed logout rotates the tracking device ID and opts this browser out of automatic sign-in until the next sign-in.                                           |
 | Switch workspace                                                         | UI control | `POST <services.product>/account/workspaces/switch`, using the browser session.                                                                                                                 |
+
+Mounted Game refreshes the account in place after One Tap for every plan. Only an explicit
+checkout request can open the registered Game subscription page.
 
 #### Pending intent ownership
 

@@ -1,3 +1,4 @@
+import design from "./lib/design-gateway.json" with { type: "json" };
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ const exec = promisify(execFile);
 const [imageFiles, releaseId, mode] = process.argv.slice(2);
 const isolated = mode === "--fixed-design";
 if (mode !== undefined && !isolated) throw new Error("Unknown archive mode");
-const prefix = isolated ? "fixed-design-shell/test/56f2455798f01f40381ea32d720c972c00a319b1/" : "";
+const prefix = isolated ? `fixed-design-shell/test/${design.source}/` : "";
 if (!imageFiles || !releaseId || !RELEASE_DIGEST.test(releaseId) || !bucket || !region) {
   throw new Error(
     "Expected extracted image files, an image digest, OD_ASSET_ARCHIVE_BUCKET and OD_ASSET_ARCHIVE_REGION",

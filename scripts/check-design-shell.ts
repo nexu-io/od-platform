@@ -73,7 +73,8 @@ function verifiedArchive(
       "-c",
       `source ./design-gateway.sh
     source ./verify-attestation.sh
-    SOURCE=56f2455798f01f40381ea32d720c972c00a319b1
+    SOURCE=$design_source
+    REVIEW_ID=$(jq -er .reviewId "$4/test-only.json")
     GITHUB_REF=refs/heads/feat/design-gateway
     BUILDER=$1
     GITHUB_SHA=$1
