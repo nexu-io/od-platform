@@ -12,12 +12,19 @@ design_review() {
   query=$(cat <<'GRAPHQL'
     query {
       repository(owner:"nexu-io", name:"od-platform") {
-        sync: pullRequest(number:400) {
-          state baseRefName headRefOid headRepository { nameWithOwner }
-          mergeCommit { oid tree { oid } }
+        sourcePr: pullRequest(number:400) {
+          state baseRefName headRepository { nameWithOwner }
+          mergeCommit { oid }
           commits(first:100) {
             pageInfo { hasNextPage }
             nodes { commit { oid tree { oid } } }
+          }
+        }
+        sync: pullRequest(number:410) {
+          state baseRefName headRefOid headRepository { nameWithOwner }
+          mergeCommit {
+            oid tree { oid }
+            parents(first:3) { nodes { oid tree { oid } } }
           }
         }
         pullRequest(number:356) {
@@ -36,13 +43,15 @@ GRAPHQL
   )
   response=$(gh api graphql -f query="$query") || return 1
   jq -e --arg sha "$SOURCE" --arg tree "$design_tree" --arg builder "$BUILDER" --arg review "$REVIEW_ID" '
-    select(.errors == null) | .data.repository | .sync as $sync | .pullRequest |
-    $sync.state == "MERGED" and $sync.baseRefName == "feat/design-gateway" and
-    $sync.headRepository.nameWithOwner == "nexu-io/od-platform" and
-    $sync.mergeCommit.oid == $builder and $sync.commits.pageInfo.hasNextPage == false and
-    any($sync.commits.nodes[]; .commit.oid == $sha and .commit.tree.oid == $tree) and
-    any($sync.commits.nodes[]; .commit.oid == $sync.headRefOid and
-      .commit.tree.oid == $sync.mergeCommit.tree.oid) and
+    select(.errors == null) | .data.repository | .sourcePr as $source | .sync as $sync | .pullRequest |
+    all(($source, $sync); .state == "MERGED" and .baseRefName == "feat/design-gateway" and
+      .headRepository.nameWithOwner == "nexu-io/od-platform") and
+    $source.mergeCommit.oid == "6f7ba427cf797abe86332cbced249f9ad59e31ed" and
+    $source.commits.pageInfo.hasNextPage == false and
+    any($source.commits.nodes[]; .commit.oid == $sha and .commit.tree.oid == $tree) and
+    $sync.mergeCommit.oid == $builder and
+    ($sync.mergeCommit.parents.nodes | map(.oid)) == [$source.mergeCommit.oid, $sync.headRefOid] and
+    $sync.mergeCommit.parents.nodes[1].tree.oid == $sync.mergeCommit.tree.oid and
     .state == "OPEN" and .isDraft == false and .baseRefName == "feat/design-release" and
     .headRepository.nameWithOwner == "nexu-io/od-platform" and .headRef.name == "feat/design-gateway" and
     .headRef.target.oid == $builder and .headRef.target.tree.oid == $sync.mergeCommit.tree.oid and

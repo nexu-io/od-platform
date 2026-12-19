@@ -30,6 +30,23 @@ function pin(value: unknown) {
   return { expectedDigest };
 }
 
+function registryScopes(value: unknown, apps: string[]) {
+  if (value === undefined) return {};
+  if (!Array.isArray(value) || !value.length) throw new Error("invalid registry scopes");
+  return {
+    registryScopes: value.map((scope: unknown) => {
+      if (
+        !Array.isArray(scope) ||
+        !scope.length ||
+        new Set(scope).size !== scope.length ||
+        !apps.every((app) => scope.includes(app))
+      )
+        throw new Error("invalid registry scope");
+      return scope.map(name).toSorted();
+    }),
+  };
+}
+
 function environment(value: unknown): Environment {
   const data = record(value);
   const archive = record(data.archive);
@@ -46,6 +63,7 @@ function environment(value: unknown): Environment {
     ...(data.archive === undefined
       ? {}
       : { archive: { bucket: name(archive.bucket), region: name(archive.region) } }),
+    ...registryScopes(data.registryScopes, Object.keys(record(data.apps))),
     apps: Object.fromEntries(
       Object.entries(record(data.apps)).map(([key, raw]) => {
         const app = record(raw);

@@ -24,18 +24,19 @@ const approval = {
 const reviews = { nodes: [approval], pageInfo: { hasNextPage: false } };
 const target = { oid: builder, tree: { oid: "b".repeat(40) } };
 const tip = { oid: "c".repeat(40), tree: target.tree };
+const base = { oid: "6f7ba427cf797abe86332cbced249f9ad59e31ed" };
 const commits = {
   pageInfo: { hasNextPage: false },
-  nodes: [{ commit: { oid: source, tree: { oid: tree } } }, { commit: tip }],
+  nodes: [{ commit: { oid: source, tree: { oid: tree } } }],
 };
-const sync = {
+const merged = {
   state: "MERGED",
   baseRefName: name,
-  headRefOid: tip.oid,
   headRepository: { nameWithOwner: "nexu-io/od-platform" },
-  mergeCommit: target,
-  commits,
 };
+const sourcePr = { ...merged, mergeCommit: base, commits };
+const mergeCommit = { ...target, parents: { nodes: [base, tip] } };
+const sync = { ...merged, headRefOid: tip.oid, mergeCommit };
 const pr = {
   state: "OPEN",
   isDraft: false,
@@ -45,8 +46,14 @@ const pr = {
   reviewDecision: "APPROVED",
   latestOpinionatedReviews: reviews,
 };
-function run(command: string, patch = {}, env = {}, merge = {}) {
-  const data = { repository: { sync: { ...sync, ...merge }, pullRequest: { ...pr, ...patch } } };
+function run(command: string, patch = {}, env = {}, merge = {}, original = {}) {
+  const data = {
+    repository: {
+      sourcePr: { ...sourcePr, ...original },
+      sync: { ...sync, ...merge },
+      pullRequest: { ...pr, ...patch },
+    },
+  };
   return spawnSync(
     "bash",
     ["-ec", 'gh() { echo "$FIXTURE"; }; source scripts/lib/design-gateway.sh; ' + command],
@@ -93,24 +100,27 @@ it("requires the pinned source in the merged tree and a fresh Odcrew approval of
     { baseRefName: "main" },
     { headRepository: { nameWithOwner: "fork/od-platform" } },
     { headRefOid: builder },
-    { mergeCommit: { ...target, oid: source } },
-    { mergeCommit: { ...target, tree: { oid: source } } },
-    { commits: { ...commits, pageInfo: { hasNextPage: true } } },
-    { commits: { ...commits, nodes: [{ commit: tip }] } },
-    {
-      commits: {
-        ...commits,
-        nodes: [{ commit: { oid: source, tree: target.tree } }, { commit: tip }],
-      },
-    },
-    {
-      commits: {
-        ...commits,
-        nodes: [commits.nodes[0], { commit: { ...tip, tree: { oid: tree } } }],
-      },
-    },
+    { mergeCommit: { ...mergeCommit, oid: source } },
+    { mergeCommit: { ...mergeCommit, tree: { oid: source } } },
+    ...[
+      [base],
+      [base, tip, tip],
+      [tip, base],
+      [{ oid: source }, tip],
+      [base, { ...tip, tree: { oid: tree } }],
+    ].map((nodes) => ({ mergeCommit: { ...mergeCommit, parents: { nodes } } })),
   ])
     expect(run("design_review", {}, {}, merge).status).not.toBe(0);
+  for (const original of [
+    { state: "OPEN" },
+    { baseRefName: "main" },
+    { headRepository: { nameWithOwner: "fork/od-platform" } },
+    { mergeCommit: { oid: builder } },
+    { commits: { ...commits, pageInfo: { hasNextPage: true } } },
+    { commits: { ...commits, nodes: [{ commit: tip }] } },
+    { commits: { ...commits, nodes: [{ commit: { oid: source, tree: target.tree } }] } },
+  ])
+    expect(run("design_review", {}, {}, {}, original).status).not.toBe(0);
   for (const env of [
     { REVIEW_ID: "" },
     { REVIEW_ID: "6420895625" },
@@ -236,7 +246,7 @@ it("admits only the verified successful Test build and scoped credential before 
           VERIFY: resolve("scripts/fixtures/attestation/gh"),
           TOKENS: JSON.stringify({ items: [{ ...credential, ...token }] }),
           OD_DESIGN_TEST_GATEWAY_REVIEW_ID: String(approval.databaseId),
-          REVIEW: JSON.stringify({ data: { repository: { sync, pullRequest: pr } } }),
+          REVIEW: JSON.stringify({ data: { repository: { sourcePr, sync, pullRequest: pr } } }),
           RUN: JSON.stringify({
             event: "workflow_dispatch",
             head_sha: builder,

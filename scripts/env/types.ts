@@ -33,6 +33,7 @@ export interface Environment {
   url: string;
   orbitTargetUrl?: string;
   archive?: Archive;
+  registryScopes?: string[][];
   apps: Record<string, Product>;
 }
 
