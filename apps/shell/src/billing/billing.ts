@@ -28,6 +28,7 @@ import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
 import { checkoutReturn } from "./checkout-return.ts";
 import { bindGamePricing, createGameBilling } from "./game.ts";
+import { gameCampaign, gameHeaderHref } from "./game-pricing.ts";
 import { billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
@@ -180,7 +181,9 @@ export function createBilling(options: Options) {
     entryId: string,
     badge?: { campaignId: string; placement: string },
   ) {
-    const target = billingUrl(links.pricing, location.origin);
+    const standalone = game?.standalone && links.pricing === gameSubscription;
+    if (standalone && links.gamePricing !== "/pricing") return;
+    const target = billingUrl(standalone ? "/pricing" : links.pricing, location.origin);
     if (!target) return;
     const publicPricing = isPublicPricingPath(target.pathname);
     if (links.pricing?.startsWith("/") && !publicPricing) return;
@@ -193,18 +196,25 @@ export function createBilling(options: Options) {
         mode: pricingMode(Boolean(desktop)),
         state: account.account.state,
       });
-    const href = pricingHref(target, account, session.billingHandoff(), {
+    if (standalone && (account.busy || account.loading)) return;
+    const handoff = session.billingHandoff(standalone);
+    const link = pricingHref(target, account, handoff, {
       source: "header_pricing",
       trackingProduct: product.trackingProduct,
       entryId,
       at,
-      attribution,
+      attribution: standalone ? { entrySource: "header_pricing" } : attribution,
       explicit: !publicPricing || Boolean(target.search || target.hash),
     });
+    const href = standalone
+      ? gameHeaderHref(bindGamePricing(link, handoff, account, session.snapshot()), entryId, at)
+      : link;
+    const campaignId = standalone ? gameCampaign(at.getTime()) : attribution?.campaignId;
     if (!href) return;
+    const mode = pricingMode(Boolean(desktop));
     return {
       href,
-      detached: detachedPricing(product, pricingMode(Boolean(desktop))),
+      detached: standalone ? mode !== "web" : detachedPricing(product, mode),
       click(page: "explore" | "studio", method: "keyboard" | "pointer") {
         const { billing } = account;
         const hookId = "header_pricing";
@@ -216,7 +226,7 @@ export function createBilling(options: Options) {
               hook_id: hookId,
               entry_id: entryId,
               interaction_method: method,
-              campaign_id: attribution?.campaignId,
+              campaign_id: campaignId,
             },
           ),
           remember() {
@@ -227,7 +237,7 @@ export function createBilling(options: Options) {
                 hookId,
                 entryId,
                 billing.available && billing.plan ? { userPlan: billing.plan } : undefined,
-                attribution?.campaignId,
+                campaignId,
                 attribution?.placement,
               ),
               scope: checkoutScope(account.account),

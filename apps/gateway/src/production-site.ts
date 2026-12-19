@@ -68,6 +68,7 @@ function productGateway(
       delete isolated.motionDelivery;
       if (site.test) delete isolated.motionTestPartition;
       delete input.motionPointer;
+      input.gameForwarding = site.forward;
       input.productionGame = paired ? "paired" : "standalone";
     } else {
       delete isolated.appDelivery;

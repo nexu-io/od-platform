@@ -1,0 +1,72 @@
+{
+  "zh-CN": {
+    "Pricing": "定价",
+    "Upgrade": "升级",
+    "Upgrade to Ultra": "升级 Ultra",
+    "Up to 60% Off": "年终低至 4 折",
+    "{label} · Year-End up to 60% off": "{label} · 年终特惠低至 4 折"
+  },
+  "ja": {
+    "Pricing": "料金",
+    "Upgrade": "アップグレード",
+    "Upgrade to Ultra": "Ultra にアップグレード",
+    "Up to 60% Off": "最大 60% OFF",
+    "{label} · Year-End up to 60% off": "{label} · 年末セール最大60% OFF"
+  },
+  "ko": {
+    "Pricing": "요금제",
+    "Upgrade": "업그레이드",
+    "Upgrade to Ultra": "Ultra로 업그레이드",
+    "Up to 60% Off": "최대 60% 할인",
+    "{label} · Year-End up to 60% off": "{label} · 연말 특가 최대 60% 할인"
+  },
+  "de": {
+    "Pricing": "Preise",
+    "Upgrade": "Upgrade",
+    "Upgrade to Ultra": "Auf Ultra upgraden",
+    "Up to 60% Off": "Bis zu 60 % Rabatt",
+    "{label} · Year-End up to 60% off": "{label} · Jahresende bis zu 60 % Rabatt"
+  },
+  "fr": {
+    "Pricing": "Tarifs",
+    "Upgrade": "Mettre à niveau",
+    "Upgrade to Ultra": "Passer à Ultra",
+    "Up to 60% Off": "Jusqu’à -60 %",
+    "{label} · Year-End up to 60% off": "{label} · Fin d’année jusqu’à -60 %"
+  },
+  "ru": {
+    "Pricing": "Цены",
+    "Upgrade": "Улучшить",
+    "Upgrade to Ultra": "Перейти на Ultra",
+    "Up to 60% Off": "Скидка до 60%",
+    "{label} · Year-End up to 60% off": "{label} · Скидка до 60%"
+  },
+  "es": {
+    "Pricing": "Precios",
+    "Upgrade": "Mejorar",
+    "Upgrade to Ultra": "Mejorar a Ultra",
+    "Up to 60% Off": "Hasta 60% OFF",
+    "{label} · Year-End up to 60% off": "{label} · Fin de año hasta 60 % DTO"
+  },
+  "pt-BR": {
+    "Pricing": "Preços",
+    "Upgrade": "Fazer upgrade",
+    "Upgrade to Ultra": "Fazer upgrade para Ultra",
+    "Up to 60% Off": "Até 60% OFF",
+    "{label} · Year-End up to 60% off": "{label} · Fim de ano até 60% OFF"
+  },
+  "it": {
+    "Pricing": "Prezzi",
+    "Upgrade": "Upgrade",
+    "Upgrade to Ultra": "Passa a Ultra",
+    "Up to 60% Off": "Fino al 60% OFF",
+    "{label} · Year-End up to 60% off": "{label} · Fine anno fino al -60%"
+  },
+  "tr": {
+    "Pricing": "Fiyatlar",
+    "Upgrade": "Yükselt",
+    "Upgrade to Ultra": "Ultra planına geç",
+    "Up to 60% Off": "%60’a Varan İndirim",
+    "{label} · Year-End up to 60% off": "{label} · Yıl Sonu %60’a varan indirim"
+  }
+}

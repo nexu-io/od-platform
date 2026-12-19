@@ -162,6 +162,7 @@ export function createGameBilling(
   }
 
   return {
+    standalone: paired === false,
     guestPricing() {
       const { account, busy, loading } = session.snapshot();
       return (

@@ -128,6 +128,7 @@ export interface GatewayOptions {
   releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   statisticsConsent?: ReturnType<typeof createStatisticsConsent>;
   appStore?: string;
+  gameForwarding?: boolean;
   productionGame?: "paired" | "standalone";
   productionKeys?: (app: string) => Promise<string>;
   appArchive?: AssetArchive;
@@ -392,7 +393,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const published = publishRegistry(registry, options.localRouting?.product);
-  const publicRegistry = productionGameRegistry(published, productionGame, options.deployment);
+  const publicRegistry = productionGameRegistry(published, options);
   const gameRegistry = lane && mount ? separateGame(published, mount) : undefined;
   if (mount) mountRegistry(publicRegistry, mount);
   if (oidc) publicRegistry.gameTestOidc = true;

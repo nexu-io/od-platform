@@ -336,6 +336,11 @@ it.each(
   const gameRegistry = expect.objectContaining({
     shellAssetPrefix: productionGameShell,
     pairedGame: settings.motion,
+    links: {
+      pricing: "/settings/subscription",
+      billingConsole: "/settings/subscription",
+      ...(settings.forward && !settings.motion && { gamePricing: "/pricing" }),
+    },
     testOverlay: true,
   });
   expect(settings.game ? JSON.parse(published.body) : published.body).toEqual(

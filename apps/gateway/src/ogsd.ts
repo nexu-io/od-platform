@@ -131,15 +131,18 @@ export function separateGame(
 
 export function productionGameRegistry(
   registry: PublishedRegistry,
-  mode: GatewayOptions["productionGame"],
-  deployment?: string,
+  {
+    productionGame,
+    deployment,
+    gameForwarding,
+  }: Pick<GatewayOptions, "productionGame" | "deployment" | "gameForwarding">,
 ) {
-  if (!mode) return registry;
-  return {
-    ...separateGame(registry, {
-      shellAssetPrefix: productionGameShell,
-      testOverlay: deployment === "test",
-    }),
-    pairedGame: mode === "paired",
-  };
+  if (!productionGame) return registry;
+  const game = separateGame(registry, {
+    shellAssetPrefix: productionGameShell,
+    testOverlay: deployment === "test",
+  });
+  if (productionGame === "standalone" && gameForwarding)
+    game.links = { ...game.links, gamePricing: "/pricing" };
+  return { ...game, pairedGame: productionGame === "paired" };
 }
