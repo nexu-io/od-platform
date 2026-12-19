@@ -455,7 +455,7 @@ it("binds fixed Game to its bundled Motion registry and accepts the original Tes
       stderr: expect.stringContaining("bundled Motion"),
     });
   }
-  const site = designSites.find(({ site }) => site === "fixed-test")!;
+  const site = designSites.find((entry) => entry.site === "fixed-test")!;
   await writeJson(registry, {
     ...fixedRegistry,
     products: [
