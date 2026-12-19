@@ -1,3 +1,4 @@
+import actions from "../../../registry/studio-actions.json" with { type: "json" };
 import { isRecord } from "../../../registry/motion-delivery.ts";
 import { scenes } from "../../../registry/sidebar-media.ts";
 import { studioGame, studioMotion, studioRoot } from "../../../registry/studio.ts";
@@ -30,6 +31,30 @@ function motionId(data: Record<string, unknown>, name: string) {
 
 type Services = { service: string; motion: string };
 
+async function lookup(
+  endpoint: string,
+  send: (request: Request) => Promise<Response>,
+  signal: AbortSignal,
+) {
+  try {
+    const response = await send(
+      new Request(endpoint, {
+        redirect: "manual",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      }),
+    );
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      return failure([403, 404].includes(response.status) ? 404 : 503);
+    }
+    const data = await boundedJson(response, 1024 * 1024);
+    if (!isRecord(data)) return failure(503);
+    return data;
+  } catch {
+    return failure(503);
+  }
+}
+
 async function resolveTemplate(
   product: string,
   template: string,
@@ -50,28 +75,14 @@ async function resolveTemplate(
         (product === studioGame.studio
           ? "/cloud-api/games/" + template + "/card"
           : "/motion-api/design/catalog/templates/" + template);
-  try {
-    const response = await send(
-      new Request(endpoint, {
-        redirect: "manual",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-      }),
-    );
-    if (response.status !== 200) {
-      await response.body?.cancel();
-      return failure([403, 404].includes(response.status) ? 404 : 503);
-    }
-    const data = await boundedJson(response, 1024 * 1024);
-    if (!isRecord(data)) return failure(503);
-    if (product === studioMotion.studio) return motionId(data, name);
-    if (product === "design")
-      return isRecord(data.template) && data.template.id === template ? template : failure(404);
-    return data.id === template && data.source === "template" && data.status === "published"
-      ? template
-      : failure(404);
-  } catch {
-    return failure(503);
-  }
+  const data = await lookup(endpoint, send, signal);
+  if (data instanceof Response) return data;
+  if (product === studioMotion.studio) return motionId(data, name);
+  if (product === "design")
+    return isRecord(data.template) && data.template.id === template ? template : failure(404);
+  return data.id === template && data.source === "template" && data.status === "published"
+    ? template
+    : failure(404);
 }
 
 export async function openStudio(
@@ -98,7 +109,8 @@ export async function openStudio(
   )
     return failure(400);
   const motion = product === studioMotion.studio || !!tool;
-  const game = product === studioGame.studio && !skill;
+  const game = product === studioGame.studio;
+  if (game && skill && !site.forward) return failure(404);
   if (!(motion ? site.motion : game ? site.game : site.forward)) return failure(404);
   let path = motion
     ? studioMotion.home
@@ -111,11 +123,39 @@ export async function openStudio(
     if (id instanceof Response) return id;
     query.set(game ? "game" : "template", id);
   } else if (skill) {
-    path = (motion ? studioMotion.mountBase : studioRoot) + "/skills/" + skill;
+    if (product === "design") {
+      const data = await lookup(
+        services.service + "/motion-api/design/catalog/skills",
+        send,
+        signal,
+      );
+      if (data instanceof Response) return data;
+      if (!Array.isArray(data.skills)) return failure(503);
+      if (!data.skills.some((item: unknown) => isRecord(item) && item.id === skill))
+        return failure(404);
+      query.set("skill", skill);
+    } else {
+      if (!(motion ? actions.motionSkills : actions.gameSkills).includes(skill))
+        return failure(404);
+      path = (motion ? studioMotion.mountBase : studioRoot) + "/skills/" + skill;
+      if (game) query.set("product", studioGame.studio);
+    }
   } else if (tool) {
     path = studioMotion.mountBase + (scenes.audio.includes(tool) ? "/audio/" : "/create/") + tool;
-    if (prompt) query.set("prompt", prompt);
-    if (model) query.set("model", model);
+    if (prompt) {
+      const entry = actions.cinema.find((item) => item.prompt === prompt);
+      if (!entry) return failure(404);
+      if (entry.tool !== tool) return failure(400);
+      query.set("cinemaTemplate", entry.prompt);
+    }
+    if (model) {
+      if (
+        ![actions.model.slug, actions.model.id].includes(model) ||
+        !actions.cinema.some((item) => item.tool === tool)
+      )
+        return failure(400);
+      query.set("model", actions.model.id);
+    }
   }
   if (src) query.set("src", src);
   return new Response(null, {

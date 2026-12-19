@@ -1345,14 +1345,26 @@ it("opens only published templates via anonymous reads and local temporary redir
   expect((await open(query)).status).toBe(409);
   send.mockResolvedValueOnce(Response.json({ items: [{ ...item, title: "Another" }] }));
   expect((await open(query)).status).toBe(404);
+  const designSkill = "?product=design&skill=animate";
+  send.mockResolvedValueOnce(Response.json({ skills: [{ id: "animate" }] }));
+  expect((await open(designSkill)).headers.location).toBe("/studio/design/?skill=animate");
+  send.mockResolvedValueOnce(Response.json({ skills: [] }));
+  expect((await open("?product=design&skill=missing-7682")).status).toBe(404);
   send.mockClear();
+  for (const missing of [
+    "?product=motion&skill=unknown",
+    "?product=game&skill=missing-7682",
+    "?tool=text-to-video&prompt=missing-7682&model=invalid-7682",
+  ])
+    expect((await open(missing)).status).toBe(404);
   for (const [params, location] of [
     ["", "/studio/"],
     ["?product=game", "/studio/game/"],
+    ["?product=game&skill=three-js", "/studio/skills/three-js?product=game"],
     ["?product=motion&skill=motionmaxxing", "/studio/motion/skills/motionmaxxing"],
     [
-      "?tool=text-to-video&prompt=sample&model=seedance-2-5",
-      "/studio/motion/create/text-to-video?prompt=sample&model=seedance-2-5",
+      "?tool=text-to-video&prompt=lunar-tracking-shot&model=seedance-2-5",
+      "/studio/motion/create/text-to-video?cinemaTemplate=lunar-tracking-shot&model=doubao-seedance-2-5-260628",
     ],
   ] as const)
     expect(await open(params)).toMatchObject({ status: 302, headers: { location } });
@@ -1362,6 +1374,9 @@ it("opens only published templates via anonymous reads and local temporary redir
     game + "&skill=demo",
     game + "&next=https://example.org",
     "?tool=invalid",
+    "?tool=text-to-video&model=invalid-7682",
+    "?tool=text-to-image&model=seedance-2-5",
+    "?tool=image-to-video&prompt=lunar-tracking-shot",
     "?product=game&tool=text-to-image",
     "?template=x",
     "?product=other",

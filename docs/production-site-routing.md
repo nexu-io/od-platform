@@ -69,9 +69,16 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   anonymous published Game card by exact ID, a Design catalog detail by ID,
   or a unique Motion title slug in the English catalog. Ambiguous or paged
   results return 409. Missing templates return 404 and lookup failures 503.
-  A skill opens its selection page. A registered tool opens its scene with
-  optional prompt and model IDs. Only `src` carries attribution. Product
-  clients handle confirmation and authenticated writes.
+  Check Design skills against the anonymous skills catalog. For bundled
+  Motion and Game skills and Cinema presets use [the action catalog](../registry/studio-actions.json).
+  Refresh it with the product releases. The initial IDs come from OpenMotion
+  `43441fd6` (`skillCatalog.ts` and `cinemaTemplates.ts`) and OpenGame
+  `e869cc49` (`shared/studio-catalog.ts`). For a registered tool, accept
+  only a prompt from the same scene and a compatible model. Translate
+  public IDs into the product's `cinemaTemplate` and `model` parameters.
+  Unknown prompts and skills return 404. Invalid combinations return 400.
+  Only `src` carries attribution. Product clients handle selection,
+  confirmation and authenticated writes.
 - `/studio-assets/{product}/` serves hashed shell files and signed product
   releases. OpenGame site files use `/studio-assets/game/{build}/`, reserving
   `assets` and `__od` for the platform. The gateway checks the public
