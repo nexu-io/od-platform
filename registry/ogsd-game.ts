@@ -14,10 +14,13 @@ export function dualGamePath(path: string) {
 
 export function gameStudioPath(path: string) {
   if (!path.startsWith(ogsdBase)) return false;
+  const suffix = path.slice(ogsdBase.length);
+  if (/^(?:\/explore)?\/?$/u.test(suffix)) return true;
+  const segment = /^\/(?:editor|play)\/([^/]+)\/?$/u.exec(suffix)?.[1];
+  if (!segment || /%(?!20|[89a-f])/iu.test(segment)) return false;
   try {
-    return /^(?:\/explore|\/(?:editor|play)\/[\p{L}\p{M}\p{N}_~ -]+)?\/?$/u.test(
-      decodeURIComponent(path.slice(ogsdBase.length)),
-    );
+    const id = decodeURIComponent(segment);
+    return id.trim() === id && /^[\p{L}\p{M}\p{N}_~ -]+$/u.test(id);
   } catch {
     // fail-open: malformed bookmark segments do not identify a mounted page.
     return false;

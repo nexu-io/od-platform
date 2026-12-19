@@ -95,6 +95,9 @@ it.each(
     "/api/games",
     "/motionx",
     "/studios/games",
+    "/studios/game/text-to-video?model=a%2Fb&tag=x&tag=y",
+    "/studios/game/image-to-video",
+    "/studios/game/other/deep",
     "/auth/upgrade-handoff?targetPath=/pricing",
     discovery[1] + "/extra",
   ]) {
@@ -115,7 +118,12 @@ it.each(
     expect((await read(path)).status).toBe(settings.motion ? 503 : legacy);
     expect((await read(path, upgrade)).status).toBe(settings.motion ? 400 : ws);
   }
-  for (const path of ["/studios/game", "/studios/game/editor/a", "/studios/game/other/deep"]) {
+  for (const path of [
+    "/studios/game",
+    "/studios/game/explore",
+    "/studios/game/editor/a",
+    "/studios/game/play/one",
+  ]) {
     expect((await read(path)).status).toBe(settings.game ? 503 : legacy);
     expect((await read(path, { accept: "application/json" })).status).toBe(legacy);
     expect((await read(path, {}, "POST")).status).toBe(legacy);
@@ -149,6 +157,10 @@ it("applies the same canonical ownership before HTTP and upgrades", async () => 
     "/mo%74ion",
     "/motion%252f_svc",
     "/Studios/Game/app",
+    "/studios/game/Explore",
+    "/studios/game/editor/a%2Fb",
+    "/studios/game/editor/a%20",
+    "/studios/game/play/%61",
     "/studios//game",
     "/studios/game/../other",
     "/api/x/../game/games",

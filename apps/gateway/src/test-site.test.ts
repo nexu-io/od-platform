@@ -129,6 +129,46 @@ function options(shellDir: string, fingerprint: string): GatewayOptions {
   };
 }
 
+it("mounts only Game documents and forwards Studio scenes and bookmarks unchanged on shared Test", async () => {
+  using dir = tempDirectory("test-site-");
+  const input = options(dir.path, await documentHost(dir.path));
+  using gateway = await productionFixture({ forward: true, motion: true, game: true }, input);
+  for (const path of [
+    "/studios/game",
+    "/studios/game/",
+    "/studios/game/explore/",
+    "/studios/game/editor/my%20game/?embed=1",
+    "/studios/game/editor/%E6%B8%B8%E6%88%8F",
+    "/studios/game/play/one",
+  ]) {
+    const response = await gateway.read(path);
+    expect(response.status).toBe(200);
+    expect(response.body).toContain(version);
+  }
+  for (const path of [
+    "/studios/game/text-to-video",
+    "/studios/game/image-to-video?model=a%2Fb&tag=x&tag=y",
+    "/studios/game/editor",
+    "/studios/game/play",
+    "/studios/game/shorts",
+    "/studios/game/future/one",
+    "/studios/game/editor/%20a",
+    "/studios/game/editor/a%20/",
+    "/studios/game/play/a%20/",
+    "/studios/game/play/bad%FF",
+    "/studios/game/app",
+    "/studios/game/app/explore",
+    "/studios/game/app/editor/p1",
+    "/studios/game/app/play/one",
+    "/game/play/one",
+    "/?page=game&id=old",
+  ]) {
+    const response = await gateway.read(path);
+    expect(response.status).toBe(200);
+    expect(response.body).toBe(path);
+  }
+});
+
 it("requires the shared Test registry, readers and isolated services", () => {
   const headers = readShellHeaders();
   const site = readProductionSite()!;
