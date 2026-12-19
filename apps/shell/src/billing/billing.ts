@@ -427,13 +427,7 @@ export function createBilling(options: Options) {
     }
 
     if (options.studio) {
-      if (
-        state === "signed-out" ||
-        (!fromUpgrade &&
-          request.hookId === "header_pricing" &&
-          (!request.url || request.url === links.pricing))
-      )
-        return navigate();
+      if (state === "signed-out") return navigate();
       const owner = billingOwner(snapshot);
       const page = location.href;
       const current = () =>

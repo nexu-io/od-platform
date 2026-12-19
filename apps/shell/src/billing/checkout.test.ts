@@ -1430,3 +1430,17 @@ it("keeps subscription actions bound even with a pricing URL and stays in the ed
   expect(f.assign).not.toHaveBeenCalled();
   expect(f.fetcher).toHaveBeenCalledOnce();
 });
+it("does not treat a product hook as a public header link or a business 404 as an absent service", async () => {
+  const f = studioFixture();
+  f.fetcher.mockResolvedValue(
+    Response.json(
+      { code: "workspace_not_found" },
+      { status: 404, headers: { "x-od-legacy-billing": "1" } },
+    ),
+  );
+  expect(
+    await f.billing.openCheckout({ hookId: "header_pricing", url: "/pricing/" }),
+  ).toMatchObject({ data: { opened: false } });
+  expect(f.fetcher).toHaveBeenCalledOnce();
+  expect(f.assign).not.toHaveBeenCalled();
+});
