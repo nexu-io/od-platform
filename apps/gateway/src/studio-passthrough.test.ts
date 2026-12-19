@@ -26,7 +26,6 @@ function router(path: string) {
     "x-forwarded-proto": "https",
     "x-forwarded-for": worker + ", 172.64.32.10, 10.10.0.2",
     "cf-connecting-ip": worker,
-    "x-od-public-origin": studioPreview,
     "x-od-studio-hop": "1",
     "x-original-uri": path,
   };
@@ -143,7 +142,13 @@ it("sends one verified public host, preserving browser headers, body and all coo
   );
   const req = gateway.start(
     path,
-    { ...router(path), ...browser, "x-forwarded-port": "1234", "x-real-ip": "192.0.2.9" },
+    {
+      ...router(path),
+      ...browser,
+      "x-od-public-origin": "https://wrong.invalid",
+      "x-forwarded-port": "1234",
+      "x-real-ip": "192.0.2.9",
+    },
     "POST",
   );
   const result = once(req, "response");
@@ -187,7 +192,6 @@ it("rejects direct clients, mismatched routes and forged hops before reaching Op
     { "x-forwarded-host": host },
     { "x-forwarded-proto": "http" },
     { "x-original-uri": "/studio" },
-    { "x-od-public-origin": "https://wrong.invalid" },
     { "x-od-studio-hop": "0" },
     { "cf-connecting-ip": "192.0.2.1" },
     { "x-forwarded-for": worker + ", 172.64.32.10, 192.0.2.1" },

@@ -176,8 +176,9 @@ Leave account rollout off. Use the same Game service and Router origins as
 the mounted rehearsal. The legacy host stays on its own lane.
 
 Set `STUDIO_CROSS_ZONE=true` on the preview Router. The gateway requires
-the cross-zone Worker chain below and the matching public origin header.
-It rebuilds Host, forwarded identity and `X-OD-Public-Origin` for OpenGame.
+the cross-zone Worker chain below and the exact forwarded preview host.
+It discards any incoming `X-OD-Public-Origin` and rebuilds it alongside Host
+and forwarded identity from the configured preview and verified chain.
 The raw request target including `/studio`, browser headers, cookies and body
 reach OpenGame. OpenGame owns login, session paths, redirects, asset serving
 and cache policy. The gateway passes the response through without the

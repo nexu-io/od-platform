@@ -121,7 +121,6 @@ export function studioIp(
     ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
   )
     return;
-  if (site.studioPassthrough && headers["x-od-public-origin"] !== origin.origin) return;
   return productionIp(
     request,
     studio.trusted,
