@@ -1,5 +1,6 @@
 import { isPlainObject, type BillingSummary } from "@opendesignai/contracts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
+import type { AccountSummary } from "../session/api.ts";
 import type { createSession } from "../session/session.ts";
 import { billingSummary } from "./summary.ts";
 
@@ -14,6 +15,35 @@ const backgroundInterval = 60_000;
 
 function empty(): State {
   return { billing: { available: false }, upgradeHandoffEnabled: false };
+}
+
+export function bindGamePricing(
+  href: string | undefined,
+  handoff: string | undefined,
+  initial: AccountSummary,
+  current: AccountSummary,
+) {
+  const { appUserId, externalWorkspaceId } = initial;
+  if (
+    !href ||
+    !handoff ||
+    !appUserId?.trim() ||
+    !externalWorkspaceId?.trim() ||
+    current.appUserId !== appUserId ||
+    current.externalWorkspaceId !== externalWorkspaceId
+  )
+    return;
+  const url = new URL(href, location.origin);
+  if (
+    url.origin !== location.origin ||
+    url.pathname !== handoff ||
+    url.searchParams.get("requireAuth") !== "1" ||
+    url.searchParams.get("expectedAppUserId") !== appUserId
+  )
+    return;
+  url.searchParams.set("expectedExternalWorkspaceId", externalWorkspaceId);
+  url.searchParams.set("studioReturnPage", location.pathname);
+  return url.href;
 }
 
 export function createGameBilling(

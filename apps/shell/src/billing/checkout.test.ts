@@ -1003,6 +1003,54 @@ it.each([
   },
 );
 
+it.each(["same", "changed", "missing", "account"])(
+  "binds shared Game header Pricing to the verified external identity (%s)",
+  async (mode) => {
+    const pricing = "/settings/subscription";
+    const { options, link, popup, assign } = fixture({ pricing, mountedGame: true });
+    const billing = createBilling({
+      ...options,
+      service: ogsdApi,
+      ogsdGame: true,
+      pairedGame: true,
+    });
+    let refresh = false;
+    vi.stubGlobal("fetch", async (input: string) => {
+      if (input.includes("/account/billing"))
+        return Response.json({ billing: { plan: "free" }, upgradeHandoffEnabled: true });
+      return Response.json({
+        authenticated: true,
+        user: { id: "user", appUserId: refresh && mode === "account" ? "other" : "app" },
+        activeWorkspace: {
+          id: "team",
+          name: "Team",
+          role: "owner",
+          externalWorkspaceId:
+            mode === "missing" ? undefined : refresh && mode === "changed" ? "other" : "external",
+        },
+      });
+    });
+    await billing.getSummary();
+    refresh = true;
+    const result = await billing.openCheckout({ hookId: "header_pricing", url: pricing }, game);
+    expect(result).toMatchObject({ data: { opened: mode === "same" } });
+    expect(assign).not.toHaveBeenCalled();
+    expect(popup.close).toHaveBeenCalledTimes(mode === "same" ? 0 : 1);
+    expect(link.click).toHaveBeenCalledTimes(mode === "same" ? 1 : 0);
+    if (mode !== "same") return;
+    const url = new URL(link.href);
+    expect(url.origin + url.pathname).toBe(shellOrigin + handoff);
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      targetPath: "/zh/pricing",
+      requireAuth: "1",
+      expectedAppUserId: "app",
+      expectedExternalWorkspaceId: "external",
+      studioReturnPage: location.pathname,
+      od_entry_source: "header_pricing",
+    });
+  },
+);
+
 it("blocks standalone Game checkout, billing writes and cross-product publishing", async () => {
   const { billing, pricing, send, open, assign, session } = boundGame(productionOrigin, false);
   await session.getAccount();

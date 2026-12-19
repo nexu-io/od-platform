@@ -27,7 +27,7 @@ import type { createSession } from "../session/session.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
 import { checkoutReturn } from "./checkout-return.ts";
-import { createGameBilling } from "./game.ts";
+import { bindGamePricing, createGameBilling } from "./game.ts";
 import { billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
@@ -306,6 +306,9 @@ export function createBilling(options: Options) {
       });
       const useConsole = campaign?.destination === "console";
       const hostedModal = useConsole && campaign.placement === "motion:launchModal";
+      const gameHeader = Boolean(
+        game && options.pairedGame && request.hookId === "header_pricing" && popup && !fromUpgrade,
+      );
       const target = game
         ? pricing
         : (requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl)));
@@ -318,27 +321,31 @@ export function createBilling(options: Options) {
         : pricing?.origin;
       const customProductPricing =
         campaign?.placement?.startsWith(`${product.name}:`) && !isDefaultPricingUrl(target);
-      const href = pricingHref(
-        target,
-        snapshot,
+      const handoff =
         !openLink && !hostedModal && target.origin === handoffOrigin
-          ? session.billingHandoff()
-          : undefined,
+          ? session.billingHandoff(gameHeader)
+          : undefined;
+      const link = pricingHref(
+        gameHeader ? new URL("/pricing", origin) : target,
+        snapshot,
+        handoff,
         {
           source: pricingSource(request.hookId),
           trackingProduct: product.trackingProduct,
           entryId,
           at,
-          attribution: campaign,
+          attribution: gameHeader ? { ...campaign, entrySource: "header_pricing" } : campaign,
           explicit:
-            Boolean(game) ||
-            Boolean(requestedUrl) ||
-            useConsole ||
-            !pricing ||
-            Boolean(customProductPricing),
+            !gameHeader &&
+            (Boolean(game) ||
+              Boolean(requestedUrl) ||
+              useConsole ||
+              !pricing ||
+              Boolean(customProductPricing)),
           modalSource: modalSource ?? (hostedModal ? new URL(location.href) : undefined),
         },
       );
+      const href = gameHeader ? bindGamePricing(link, handoff, snapshot, session.snapshot()) : link;
       if (!href || popup?.closed()) {
         if (href && popup) game?.setPopupBlocked(true);
         popup?.close();
