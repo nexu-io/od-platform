@@ -572,11 +572,13 @@ including mounted host rotation (#397) and the Game main signing source
 (#396). The follow-up commit pins this source and tree in
 `scripts/lib/design-gateway.json`.
 
-1. Review #400 and verify its commit list contains that source and tree.
-   After merge, check that the resulting `feat/design-gateway` commit is the
-   #400 merge result and its tree matches the reviewed PR head. Use that
-   resulting commit as `BUILDER`. Keep #356 open and ready against
-   `feat/design-release`.
+1. Verify #400 contains the pinned source and tree. Its merge commit
+   `6f7ba427cf797abe86332cbced249f9ad59e31ed` includes #401 on the base.
+   Review #410 on that exact base. Check the target has not moved and
+   the preview merge tree matches the reviewed #410 head before merging.
+   Use a merge commit with that base and head as its two parents in order.
+   Only the resulting #410 merge commit with the same tree as its reviewed
+   head can be `BUILDER`. Keep #356 open and ready against `feat/design-release`.
 2. Obtain a fresh Odcrew approval of **that exact builder commit** on #356.
    Confirm the latest writer review by `open-design-crew` has the builder SHA,
    record its numeric review ID and check for outstanding change requests.
