@@ -210,6 +210,22 @@ capacity. Transport security still protects streaming bodies and headers.
 Studio validates the raw prefix and checks decoded path segments for traversal
 without rewriting encoded file arguments such as `compositions%2Fsub.html`.
 
+### Optional same-site Test Router
+
+On sm 100 only, set `OD_STUDIO_SAME_SITE_SIGNING_KEY` on the Test gateway
+and on `open-landing-router-test` to a second independent 32-byte secret
+encoded as lowercase hex. Leave it unset by default. Keep the preview
+key and `OD_STUDIO_SITE.publicOrigin` unchanged. The additional origin
+is fixed by `sameSiteOrigin` in `registry/studio-test.json`. It only serves
+`/studio` and descendants. The Router signs the same v2 fields using that
+origin. The three trusted hops must yield a visitor address matching both
+`CF-Connecting-IP` and the signed address, with `X-OD-Studio-Hop: 1`.
+The shared cross-zone Worker address is reserved for the Pages route.
+
+Enable the Test Router last, after OpenGame accepts both origins and AMR
+accepts the extra callback. Turn off `STUDIO_SAME_SITE_ENABLED` there first
+for rollback, then remove the optional gateway secret if retiring this route.
+
 The mounted `sm` target uses the following mapping.
 
 | Field                         | Value                                                  |

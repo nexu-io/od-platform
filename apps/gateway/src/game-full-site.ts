@@ -123,6 +123,21 @@ export function studioIp(
     ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
   )
     return;
+  const sameSite = site.sameSiteRouter;
+  if (sameSite && origin.origin === sameSite.origin.origin) {
+    if (
+      studio.trusted.length !== 3 ||
+      headers["x-od-studio-hop"] !== "1" ||
+      !headers["cf-connecting-ip"] ||
+      !within(request.url!.split("?", 1)[0]!, studioRoot)
+    )
+      return;
+    // Same-zone subrequests retain the visitor address instead of the shared Worker IP.
+    const visitor = productionIp(request, studio.trusted);
+    if (!visitor) return;
+    const signed = sameSite.verify(request, origin.origin, studio.host);
+    return canonicalIp(signed) === visitor ? signed : undefined;
+  }
   const ip = productionIp(
     request,
     studio.trusted,
@@ -279,14 +294,14 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   function destinationFor(request: IncomingMessage, upgrade: boolean) {
     if (mount.testOverlay) {
       if (!upgrade && overlayProbe(request)) return "shell";
-      if (request.headersDistinct.host?.length !== 1 || request.headers.host !== origin.host)
+      if (request.headersDistinct.host?.length !== 1 || request.headers.host !== defaultOrigin.host)
         return "invalid";
     }
     return production
       ? productionRoute(request, production, upgrade)
       : gameFullSiteRoute(request.url ?? "", mount);
   }
-  const origin = new URL(studio ? studio.publicOrigin : mount.exitOrigin);
+  const defaultOrigin = new URL(studio ? studio.publicOrigin : mount.exitOrigin);
   const secure = upstream.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
   // Retire free sockets before Game's five-second cutoff even without a Keep-Alive hint.
@@ -300,6 +315,11 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     const started = performance.now();
     const startedAt = Date.now();
     const client = request.socket;
+    const sameSite = studio && production.sameSiteRouter;
+    const origin =
+      sameSite && request.headers["x-forwarded-host"] === sameSite.origin.host
+        ? sameSite.origin
+        : defaultOrigin;
     const ip = studio
       ? studioIp(request, studio, origin, production)
       : "production" in config

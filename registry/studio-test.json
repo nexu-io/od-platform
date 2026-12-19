@@ -1,5 +1,6 @@
 {
   "gateway": "https://opengame-gw-sm.open-design.powerformer.net",
+  "sameSiteOrigin": "https://open-design.powerformer.net",
   "legacy": "https://opengame-sm.open-design.powerformer.net",
   "publicOrigins": [
     "https://opengame-sm.open-design.powerformer.net",

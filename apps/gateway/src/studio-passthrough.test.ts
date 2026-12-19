@@ -23,12 +23,17 @@ const signingKey = randomBytes(32);
 const clientHeader = "x-od-studio-client-ip";
 const clientIp = "203.0.113.32";
 const signatureHeader = "x-od-studio-signature";
-function signature(path: string, method: string, key = signingKey, seconds = 0, client = clientIp) {
+function signature(
+  path: string,
+  method: string,
+  key = signingKey,
+  seconds = 0,
+  client = clientIp,
+  origin = studioPreview,
+) {
   const timestamp = String(Math.floor(Date.now() / 1000) + seconds);
   const nonce = randomBytes(16).toString("hex");
-  const input = ["v2", timestamp, nonce, method, studioPreview, config.origin, path, client].join(
-    "\n",
-  );
+  const input = ["v2", timestamp, nonce, method, origin, config.origin, path, client].join("\n");
   return ["v2", timestamp, nonce, createHmac("sha256", key).update(input).digest("hex")].join(".");
 }
 function router(path: string, method = "GET", client = clientIp) {
@@ -448,3 +453,66 @@ it.each(["/studio/author", "/studio/Auth/callback", "/studio/%41uth/callback", "
     }
   },
 );
+
+const sameSite = "https://open-design.powerformer.net";
+const sameKey = randomBytes(32);
+function sameZone(path: string, ip = clientIp) {
+  return {
+    ...router(path),
+    "x-forwarded-host": new URL(sameSite).host,
+    "x-forwarded-for": ip + ", 172.64.32.10, 10.10.0.2",
+    "cf-connecting-ip": ip,
+    [clientHeader]: ip,
+    [signatureHeader]: signature(path, "GET", sameKey, 0, ip, sameSite),
+  };
+}
+
+it("leaves the second Test origin disabled without a separate key", async () => {
+  vi.stubEnv("OD_STUDIO_SAME_SITE_SIGNING_KEY", undefined);
+  using gateway = await productionFixture(flags, options, (_, res) => res.end(), chain);
+  const path = "/studio/";
+  expect((await gateway.read(path, sameZone(path))).status).toBe(403);
+  for (const value of ["", "wrong", signingKey.toString("hex")]) {
+    vi.stubEnv("OD_STUDIO_SAME_SITE_SIGNING_KEY", value);
+    expect(readProductionSite).toThrow("Invalid OD_STUDIO_SAME_SITE_SIGNING_KEY");
+  }
+});
+
+it("keeps the two signed origins and their Cloudflare chains separate per request", async () => {
+  vi.stubEnv("OD_STUDIO_SAME_SITE_SIGNING_KEY", sameKey.toString("hex"));
+  using gateway = await productionFixture(
+    flags,
+    options,
+    (req, res) => {
+      res.end(req.headers["x-od-public-origin"] + " " + req.headers["x-real-ip"]);
+    },
+    chain,
+  );
+  const path = "/studio/auth/session?a=%2B&a=2";
+  const first = sameZone(path);
+  const v6 = "2001:db8::1";
+  const replies = await Promise.all([
+    gateway.read(path, { ...first, "x-od-public-origin": studioPreview }),
+    gateway.read(path, router(path)),
+    gateway.read(path, sameZone(path, v6)),
+  ]);
+  expect(replies.map((r) => r.data.toString())).toEqual([
+    sameSite + " " + clientIp,
+    studioPreview + " " + clientIp,
+    sameSite + " " + v6,
+  ]);
+  expect((await gateway.read(path, first)).status).toBe(403);
+  for (const extra of [
+    { [signatureHeader]: signature(path, "GET", signingKey, 0, clientIp, sameSite) },
+    { [signatureHeader]: signature(path, "GET", sameKey) },
+    { "x-od-studio-hop": "0" },
+    { "cf-connecting-ip": "" },
+    { "x-forwarded-host": publicHost },
+    { "x-forwarded-for": clientIp + ", 172.64.32.10, 192.0.2.1" },
+    { "cf-connecting-ip": "192.0.2.1", "x-forwarded-for": "192.0.2.1, 172.64.32.10, 10.10.0.2" },
+  ])
+    expect((await gateway.read(path, { ...sameZone(path), ...extra })).status).toBe(403);
+  expect((await gateway.read(path, sameZone(path, worker))).status).toBe(403);
+  const assets = "/studio-assets/game.js";
+  expect((await gateway.read(assets, sameZone(assets))).status).toBe(403);
+});
