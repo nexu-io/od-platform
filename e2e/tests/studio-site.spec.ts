@@ -414,6 +414,7 @@ for (const scenario of [
   "newer draft",
   "guest switched",
   "expired carry",
+  "pending intent",
 ]) {
   test("draft carry in one tab: " + scenario, async ({ page, baseURL }, info) => {
     const scoped = [
@@ -423,6 +424,7 @@ for (const scenario of [
       "opted out",
       "products over limit",
       "expired carry",
+      "pending intent",
     ].includes(scenario);
     let recovered = false;
     const handoff = studioGame.services.auth + "/legacy-handoff/start";
@@ -545,6 +547,8 @@ for (const scenario of [
     const marker = "od:studio:draft-key:v1";
     const carried = "od.shell.v1.auth.studio-home-carry";
     await page.goto(mergedHost);
+    if (scenario === "pending intent")
+      await storeValues(page, "session", { [draftKeys.pendingKey]: "keep" });
     if (scenario === "expired carry")
       await storeValues(page, "session", {
         [carried]: JSON.stringify({ time: 1, home: "expired" }),
@@ -590,6 +594,13 @@ for (const scenario of [
     expect(recovered).toBe(scenario === "legacy only");
     if (scenario === "newer draft")
       expect(await storedValues(page, "session", [draftKeys.guestKey])).toEqual(["newer"]);
+    if (scenario === "pending intent") {
+      expect(await storedValues(page, "session", [carried, draftKeys.pendingKey])).toEqual([
+        null,
+        "keep",
+      ]);
+      expect(await storedValues(page, "local", [draftKeys.productsKey])).toEqual([null]);
+    }
     if (scenario === "products over limit")
       expect(await storedValues(page, "local", [draftKeys.productsKey])).toEqual([null]);
     expect(requests).not.toContain("/auth/legacy-handoff");

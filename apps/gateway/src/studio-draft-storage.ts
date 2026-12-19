@@ -122,7 +122,9 @@ if (owner && home) {
   const carryKey = '${storageKey("shell", "auth.studio-home-carry")}';
   const previous = JSON.parse(sessionStorage.getItem(carryKey) ?? 'null');
   if (previous && !validTime(previous.time)) sessionStorage.removeItem(carryKey);
-  if (localStorage.getItem(homeKey) || localStorage.getItem('${storageKey("shell", "auth.home-draft")}') ||
+  if (sessionStorage.getItem(pendingKey) || sessionStorage.getItem('${storageKey("shell", "auth.pending-intent")}') ||
+      localStorage.getItem('${storageKey("shell", "auth.home-draft-owner")}') ||
+      localStorage.getItem(homeKey) || localStorage.getItem('${storageKey("shell", "auth.home-draft")}') ||
       localStorage.getItem('${storageKey("shell", "auth.home-draft.")}' + owner.id) ||
       sessionStorage.getItem('${storageKey("shell", "auth.home-draft.")}' + owner.id)) throw Error();
   if (!previous || previous.home !== home || previous.owner?.scope !== owner.scope || !validTime(previous.time))

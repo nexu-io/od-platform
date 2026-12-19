@@ -827,16 +827,28 @@ it.each(apps)(
     expect(storage.get(archive)).toBe("important");
     await session.getAccount(true);
     expect(storage.get(home)).toBe("important");
+    local.setItem(legacy, "edited");
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const save = storage.set;
+    const blocked = vi.spyOn(storage, "set").mockImplementation((key, ...args) => {
+      if (key === archive) throw new Error("quota");
+      return save(key, ...args);
+    });
     f.user("bob");
     receive(event("switch"));
     await session.getAccount();
-    expect(storage.get(archive)).toBe("important");
+    expect(session.snapshot().pair).toBe("unavailable");
+    expect(local.getItem(legacy)).toBe("edited");
+    expect(warn).toHaveBeenCalled();
+    blocked.mockRestore();
+    await session.getAccount(true);
+    expect(storage.get(archive)).toBe("edited");
     expect(local.getItem(legacy)).toBeNull();
     f.user("alice");
     receive(event("switch"));
     await session.getAccount();
-    expect(local.getItem(legacy)).toBe("important");
-    expect(storage.get(home)).toBe("important");
+    expect(local.getItem(legacy)).toBe("edited");
+    expect(storage.get(home)).toBe("edited");
   },
 );
 
@@ -1311,32 +1323,3 @@ it("replaces a Motion guest on sign-in and restores guest mode only after confir
     account: { state: "signed-out", guestMode: true },
   });
 });
-
-it.each(apps)(
-  "locks $studio while neither archive can preserve the departing user's edit",
-  async (app) => {
-    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const local = memoryStore();
-    const storage = persistence(local);
-    storage.setOwned("auth.home-draft", "draft", "auth.home-draft-owner", "alice");
-    local.setItem("motion.home.draft.v1", "last edit");
-    const set = storage.set;
-    const blocked = vi.spyOn(storage, "set").mockImplementation((key, ...args) => {
-      if (key === "auth.home-draft.alice" || key.startsWith("auth.home-draft-unowned."))
-        throw new Error("quota");
-      return set(key, ...args);
-    });
-    const f = fixture(app, true, storage);
-    f.user("bob");
-    const session = f.open();
-    expect((await session.getAccount()).state).toBe("unavailable");
-    expect(session.snapshot().pair).toBe("unavailable");
-    expect(local.getItem("motion.home.draft.v1")).toBe("last edit");
-    expect(warn).toHaveBeenCalled();
-    blocked.mockRestore();
-    await session.getAccount(true);
-    expect(session.snapshot().account.user?.id).toBe("bob");
-    expect(local.getItem("motion.home.draft.v1")).toBeNull();
-    expect(storage.get("auth.home-draft.alice")).toBe("last edit");
-  },
-);
