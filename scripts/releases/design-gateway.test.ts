@@ -7,8 +7,7 @@ import { tempDirectory } from "../lib/temp-directory.ts";
 import { designReceiptFixture } from "../lib/design-gateway-fixture.ts";
 import { digest } from "../../apps/gateway/src/motion-metadata.ts";
 import pin from "../../compose/motion-pin.json" with { type: "json" };
-import { createGateway } from "../../apps/gateway/src/app.ts";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { checkWorkflows } from "../check-workflow-permissions.ts";
 
 const read = (file: string) => readFileSync(".github/workflows/" + file, "utf8");
@@ -119,33 +118,8 @@ it("binds both receipts to the actual host, source, shell, builder, run and dige
   });
   const check = (...args: string[]) =>
     spawnSync(process.execPath, ["scripts/check-design-shell.ts", shell, ...args]).status;
-  const previous = join(dir.path, "previous");
-  const output = join(dir.path, "restored");
-  await host(previous, "19.2.9", undefined, "old-12345678.js");
-  expect(check(previous, output)).toBe(0);
-  expect(fileSha256(join(output, ".od-motion-host.json"))).toBe(
-    fileSha256(join(previous, ".od-motion-host.json")),
-  );
+  expect(check("previous", "restored")).not.toBe(0);
   const asset = "assets/shared-12345678.js";
-  expect(fileSha256(join(output, asset))).toBe(fileSha256(join(shell, asset)));
-  const assetArchive = vi.fn<(request: Request, path: string) => Promise<Response>>(
-    async () => new Response("older shell"),
-  );
-  const app = createGateway({
-    registry: { products: [{ name: "motion", serviceUrl: "http://motion.example" }] },
-    shellDir: output,
-    assetArchive,
-  });
-  const response = await app.request("/" + asset);
-  expect(digest(await response.text())).toBe(fileSha256(join(shell, asset)));
-  expect(assetArchive).not.toHaveBeenCalled();
-  expect(await (await app.request("/assets/absent-12345678.js")).text()).toBe("older shell");
-  expect(assetArchive).toHaveBeenCalledExactlyOnceWith(
-    expect.any(Request),
-    "/assets/absent-12345678.js",
-  );
-  writeFileSync(join(previous, asset), "conflict");
-  expect(check(previous, output + "2")).not.toBe(0);
   writeFileSync(join(shell, asset), "changed");
   expect(check()).not.toBe(0);
   unlinkSync(hostFile);

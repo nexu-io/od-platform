@@ -488,20 +488,36 @@ No Orbit credential enters the branch workflow. Neither step deploys or writes p
 The pinned gateway serves current files from `/app/shell/assets` first. For a
 missing hashed path it asks the shared archive for `assets/<filename>`. The
 fixed reader cannot read the dedicated prefix. Confirm prior shell asset
-availability on every serving replica before a rollout. Retain the verified
-signed artifact beyond the rollback window. To prepare the previous shell
-for clients still requesting this build's hashes, extract the verified
-`shell.tar` into a fresh directory and copy the previous image's entire
-`/app/shell` into a separate directory. With platform dependencies installed
-and contracts built, run the following offline.
+availability on every serving replica before a rollout. Retain the signed
+artifact beyond the rollback window. Do not put extracted directories or
+manual copies on the serving path.
+
+The previous image pin comes from the successful fixed Test deployment
+`dep_beaaee0a579343efa26f6468cc8dc77e` of `rel_8549fb7dec7748848a1cc78e19473c8c`.
+Confirm that this exact digest is the approved rollback target. Stop for a
+new review if the target has changed. Use the reviewed checkout with built
+contracts, trusted Docker, GHCR read access and GitHub attestation access.
+Supply the independently recorded builder, run and digest from registration,
+the original signed downloads and a new path under a private directory.
 
 ```bash
-node scripts/check-design-shell.ts "$EXTRACTED" "$PREVIOUS_SHELL" "$NEW_DIRECTORY"
+PREVIOUS_DIGEST=sha256:22967222cb664ea20daaa0194ed789fddd482010408b569dba4cdfb80cd3d98d
+docker pull "ghcr.io/nexu-io/od-platform-gateway@$PREVIOUS_DIGEST"
+node scripts/check-design-shell.ts --rollback "$BUILDER" "$RUN.$ATTEMPT" "$DIGEST" \
+  "$SIGNED" "$PREVIOUS_DIGEST" "$NEW_DIRECTORY"
 ```
 
-Use only a successful output. It preserves the previous document, host
-descriptor and startup files, adds missing hashed assets and rejects byte
-collisions. For an independently approved rollback, mount this prepared
-directory read-only as the previous gateway's shell on every replica and
-verify both asset sets before switching traffic. Without that preparation
-or another verified source for all hashes, stop the rollback.
+Preparation requires connectivity for verification. It verifies the four
+Design subjects and the previous gateway's main release attestation at
+`24b764c983782d86e88ee917c2e1c54438e94c27`. It unpacks the exact bytes
+matching the signed receipt, checks the local image and container identity,
+then copies the previous shell without starting the container. It preserves
+the previous document, host descriptor and startup files, adds only missing
+hashed assets and rejects byte collisions before publishing the directory.
+The one-directory inventory check used before image publication cannot
+produce a rollback directory.
+
+For an independently approved rollback, mount the successful output
+read-only as the previous gateway's shell on every replica and verify both
+asset sets before switching traffic. Without that preparation or another
+verified source for all hashes, stop the rollback.
