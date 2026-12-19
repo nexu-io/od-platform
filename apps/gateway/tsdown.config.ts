@@ -12,15 +12,22 @@ for (const warning of validateFeatureTree(
 ))
   console.warn(warning);
 
-const productionRemoteHost = !allowSameSite;
+const sameSiteMarkers = ["OD_STUDIO_SAME_SITE_SIGNING_KEY", "sameSiteRouter", "sameSiteOrigin"];
 
 export default defineConfig({
-  define: { OD_PROD_REMOTE_HOST: String(productionRemoteHost) },
+  define: { OD_INCLUDE_SAME_SITE: String(allowSameSite) },
   onSuccess(config) {
-    if (!productionRemoteHost) return;
     const bundle = readFileSync(join(config.outDir, "main.mjs"), "utf8");
-    if (/OD_STUDIO_SAME_SITE_SIGNING_KEY|sameSiteRouter|sameSiteOrigin/u.test(bundle))
-      throw new Error("Production gateway contains Test-only Studio routing");
+    if (/OD_SM_TEST_GATEWAY|OD_INCLUDE_SAME_SITE|OD_PROD_REMOTE_HOST/u.test(bundle))
+      throw new Error("Gateway routing mode must be fixed at build time");
+    for (const marker of sameSiteMarkers) {
+      if (bundle.includes(marker) !== allowSameSite)
+        throw new Error(
+          allowSameSite
+            ? `Test gateway missing ${marker}`
+            : `Production gateway contains ${marker}`,
+        );
+    }
   },
   entry: { main: "src/main.ts", "game-fixture-app": "../../fixtures/game-test/app.mjs" },
   format: "esm",

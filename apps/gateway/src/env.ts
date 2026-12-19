@@ -768,9 +768,9 @@ export function readProductionSite() {
   };
 }
 
-// tsdown reads the Docker build argument here, then inlines the decision in the bundle.
-declare const OD_PROD_REMOTE_HOST: boolean;
+// Only the sm Test build opts into same-site routing with the production remote shell.
+declare const OD_INCLUDE_SAME_SITE: boolean;
 export const allowSameSite =
-  typeof OD_PROD_REMOTE_HOST === "undefined"
-    ? process.env.OD_PROD_REMOTE_HOST !== "1"
-    : !OD_PROD_REMOTE_HOST;
+  typeof OD_INCLUDE_SAME_SITE === "undefined"
+    ? process.env.OD_PROD_REMOTE_HOST !== "1" || process.env.OD_SM_TEST_GATEWAY === "1"
+    : OD_INCLUDE_SAME_SITE;
