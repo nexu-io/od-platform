@@ -4,14 +4,14 @@
 
 ## 从干净检出开始
 
-需要两个仓库的读取权限、本机 Docker Engine 28 或更高版本（本地 socket、回环端口和 tmpfs），以及能切换 Node.js 版本的终端。先在同一父目录检出这两个分支。
+需要两个仓库的读取权限、本机 Docker Engine 28 或更高版本（本地 socket、回环端口和 tmpfs），以及能切换 Node.js 版本的终端。三产品支持合入前，在同一父目录直接检出下面两个分支。合入后，分别把克隆命令中的分支名换成 `feat/design-gateway` 和 `cloud/main`。
 
 ```sh
-git clone --branch feat/design-gateway --single-branch https://github.com/nexu-io/od-platform.git
-git clone --branch cloud/main --single-branch https://github.com/nexu-io/open-design.git
+git clone --branch feat/local-three-products --single-branch https://github.com/nexu-io/od-platform.git
+git clone --branch feat/cloud-platform-apps --single-branch https://github.com/nexu-io/open-design.git
 ```
 
-三产品支持合入前，平台和 Design 分别检出 `feat/local-three-products` 和 `feat/cloud-platform-apps`，其余步骤相同。画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/cloud/main/docs/cloud-branch.md)。
+画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/cloud/main/docs/cloud-branch.md)。
 
 在 `od-platform` 用 Node.js 26 和 pnpm 12.26.0 构建壳与运行时。Node.js 26 没有内置 Corepack，可用 `npm install --global pnpm@12.26.0` 安装。
 
