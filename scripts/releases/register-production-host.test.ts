@@ -277,7 +277,7 @@ it.each([
   const test = fixture(cover);
   await expect(test.run(failure)).rejects.toThrow("Registration outcome unknown");
   expect(error).toHaveBeenCalledExactlyOnceWith(
-    `::error::STOP. Registration outcome unknown for ${cover}, build ${buildId}, digest ${digest}. Use read-only Orbit access to check whether the release exists before deciding whether to retry.`,
+    `::error::STOP. Registration outcome unknown for ${cover}, build ${buildId}, digest ${digest}. Keep the configuration freeze in place. Post-registration checks did not run. Use read-only Orbit access to check releases and deployments for both the gateway and Cover before deciding whether to retry.`,
   );
   expect(test.writes).toHaveLength(1);
   expect(test.reads).toEqual([]);
