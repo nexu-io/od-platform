@@ -430,19 +430,27 @@ to return to the two-product registry.
 
 ### Fixed Design gateway build window
 
-This branch carries a one-time variant of the site merge Test workflow.
-Keep #356 open and ready with [the source approval](https://github.com/nexu-io/od-platform/pull/356#pullrequestreview-6420895625)
-intact. Squash just the reviewed workflow PR directly onto
-`56f2455798f01f40381ea32d720c972c00a319b1`. Verify the resulting tree against
-the reviewed PR and pin the squash SHA in `OD_DESIGN_TEST_GATEWAY_BUILDER_SHA`
-for the build window. Leave it unset outside that window. The platform owner
-controls this repository variable separately from the app builder pin.
+The Docker context is the merge source `d2455a8bd354a6eba271c3f6a3610ac12fd4eada`
+with tree `d0efe014885a6620347def48cc48484225122538`. This brings frozen main
+`dddcf3b6903466a1db0db9b38d212f8d3dabfcb1` into the Design branch. The source
+and tree are pinned in `scripts/lib/design-gateway.json`.
 
-Dispatch `site-merge-gateway.yml` at `feat/design-gateway` with that branch
-name, the **parent** SHA above as `source` and `register_orbit=false`. Only
-the parent supplies the Docker context and pinned Motion package definition.
-The signer is the pinned workflow commit. The only published image tag is
-`test-only-feat-design-gateway-<source>`. Keep this workflow variant off main.
+1. Review #400 and verify its commit list contains that source and tree.
+   After merge, check that the resulting `feat/design-gateway` commit is the
+   #400 merge result and its tree matches the reviewed PR head. Use that
+   resulting commit as `BUILDER`. Keep #356 open and ready against
+   `feat/design-release`.
+2. Obtain a fresh Odcrew approval of **that exact builder commit** on #356.
+   Confirm the latest writer review by `open-design-crew` has the builder SHA,
+   record its numeric review ID and check for outstanding change requests.
+   A review of the old source or of the pre-merge head cannot authorize this build.
+3. For the build window the platform owner pins `OD_DESIGN_TEST_GATEWAY_BUILDER_SHA`
+   to `BUILDER` and `OD_DESIGN_TEST_GATEWAY_REVIEW_ID` to that review ID.
+   Keep both unset outside the window. These pins are independent of the app builder.
+4. Dispatch `site-merge-gateway.yml` at `feat/design-gateway` with that branch
+   name, the pinned Docker source above as `source` and `register_orbit=false`.
+   The signer is the pinned builder. The only published image tag is
+   `test-only-feat-design-gateway-<source>`. Keep this workflow variant off main.
 
 The image uses `OD_TEST_REMOTE_HOST=1` with the pinned Motion tarball. Keep
 Motion bundled in the fixed Test registry. Before publication the isolated
@@ -451,7 +459,7 @@ host fingerprint and asset inventory checks. The digest pull must preserve
 the descriptor SHA. Keep the signed `test-only.json`, `shell.tar` and five-line
 `image.txt` alongside the image digest. Pass `image.txt` to `finish-hosts` as
 `--image-receipt` with the independently observed serving shells and pod
-readbacks. The JSON receipt binds the same host, source and Motion fields.
+readbacks. The JSON receipt also binds the source tree, builder and approval ID.
 
 The archive job verifies all four subjects before assuming its dedicated
 role. It conditionally creates and reads back the hashed assets and completion
@@ -464,15 +472,17 @@ Keep the original publish attempt in the build ID.
 Use the reviewed workflow checkout, a current GitHub CLI with attestation
 support, GHCR read access and a private temporary directory. Download the
 receipt artifact into an empty directory. Supply the independently recorded
-builder squash, publish run and attempt, and image digest.
+builder SHA, publish run and attempt, and image digest. Export the recorded
+numeric #356 review ID as `OD_DESIGN_TEST_GATEWAY_REVIEW_ID` locally for both
+verification and registration. The live approval must still match the signed receipt.
 
 ```bash
 bash scripts/register-design-gateway.sh "$BUILDER" "$RUN.$ATTEMPT" "$DIGEST" "$SIGNED" --verify
 ```
 
 This checks the approval, signatures, reconstructed receipts, successful
-publish attempt and archive readback step. Clear the temporary builder
-variable after verification. For approved registration only, run the same
+publish attempt and archive readback step. Clear both temporary repository
+variables after verification. For approved registration only, run the same
 command with `--register` and pipe a single newline-terminated one-day Orbit
 token on stdin from its issuing process. Never put the token in arguments,
 logs or a repository. The script repeats verification and checks the token
@@ -481,6 +491,10 @@ hash against Orbit for exactly `build`, environment `test` and application
 on success or failure and confirm revocation via `orbit tokens list`. Retain
 the release ID and verify the source, digest and
 `nexu-io/od-platform:<signed-run>.<signed-attempt>:test-only` in Orbit.
+The environment status reader accepts this receipt only for the fixed Test
+application and origin with the exact Design ref, pinned source, matching run
+URL and digest-only gateway image. It reads the desired inventory from the
+isolated prefix and blocks promotion even when all status layers match.
 No Orbit credential enters the branch workflow. Neither step deploys or writes pointers.
 
 #### Preserve shell assets on rollback

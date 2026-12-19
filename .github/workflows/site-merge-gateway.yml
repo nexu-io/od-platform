@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: Approved platform source before the workflow squash
+        description: Pinned platform merge source from PR 400
         required: true
         type: string
       branch:
@@ -21,6 +21,7 @@ permissions: {}
 env:
   SOURCE: ${{ inputs.source }}
   BUILDER: ${{ vars.OD_DESIGN_TEST_GATEWAY_BUILDER_SHA }}
+  REVIEW_ID: ${{ vars.OD_DESIGN_TEST_GATEWAY_REVIEW_ID }}
   IMAGE: ghcr.io/nexu-io/od-platform-gateway
 
 jobs:
@@ -60,7 +61,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the builder parent and source approval
+      - name: Verify the merged workflow tree and its approval
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -111,6 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(jq -er .tree ../scripts/lib/design-gateway.json)"
           motion=$(jq -er .commit compose/motion-pin.json)
           docker buildx build --platform linux/amd64 --target runtime \
             --build-arg OD_TEST_REMOTE_HOST=1 --build-arg OD_MOTION_TARBALL=.compose/motion.tgz --build-arg "OD_MOTION_SOURCE=$motion" \

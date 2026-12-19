@@ -1,3 +1,4 @@
+import design from "./design-gateway.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
@@ -39,7 +40,8 @@ export function designReceiptFixture(shell: string, output: string, image: strin
         PATH: "/usr/bin:/bin",
         GITHUB_REF: "refs/heads/feat/design-gateway",
         GITHUB_SHA: "a".repeat(40),
-        SOURCE: "56f2455798f01f40381ea32d720c972c00a319b1",
+        SOURCE: design.source,
+        REVIEW_ID: "7000000123",
       },
     },
   );
