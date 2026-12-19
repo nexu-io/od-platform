@@ -59,9 +59,10 @@ it("cancels a silent navigation when the client disconnects without starting a r
 });
 
 it.each(["GET", "HEAD"])(
-  "retries a silent %s navigation once on a fresh connection",
+  "recovers a silent reused %s socket even when the fresh response takes seven seconds",
   async (method) => {
     const pending = Promise.withResolvers<void>();
+    const retry = Promise.withResolvers<ServerResponse>();
     const sockets = new Set();
     const paths: string[] = [];
     using site = await productionFixture(forwarding, undefined, (request, response) => {
@@ -69,13 +70,16 @@ it.each(["GET", "HEAD"])(
       if (request.url === "/warm") return response.end("ok");
       paths.push(request.method + " " + request.url);
       if (paths.length === 1) pending.resolve();
-      else response.end("fresh");
+      else retry.resolve(response);
     });
     await site.read("/warm");
     const result = site.read("/?page=PRIVATE_VALUE", navigation, method);
     await pending.promise;
     expect(sockets.size).toBe(1);
     vi.advanceTimersByTime(5_000);
+    const fresh = await retry.promise;
+    vi.advanceTimersByTime(7_000);
+    fresh.end("fresh");
     await expect(result).resolves.toMatchObject({
       status: 200,
       body: method === "HEAD" ? "" : "fresh",
@@ -90,26 +94,52 @@ it.each(["GET", "HEAD"])(
   },
 );
 
-it("ends two silent attempts with one 504 and logs the final timeout", async () => {
-  const first = Promise.withResolvers<void>();
-  const second = Promise.withResolvers<void>();
+it("allows seven seconds for the first document response on a fresh socket without retrying", async () => {
+  const started = Promise.withResolvers<ServerResponse>();
   let calls = 0;
-  using site = await productionFixture(forwarding, undefined, () => {
-    if (++calls === 1) first.resolve();
-    else second.resolve();
+  using site = await productionFixture(forwarding, undefined, (_request, response) => {
+    calls++;
+    started.resolve(response);
   });
   const result = site.read("/", navigation);
+  const upstream = await started.promise;
+  vi.advanceTimersByTime(7_000);
+  upstream.end("slow page");
+  await expect(result).resolves.toMatchObject({ status: 200, body: "slow page" });
+  expect(calls).toBe(1);
+  expect(console.warn).not.toHaveBeenCalled();
+});
+
+it("ends two stalled connection attempts with one 504 and logs the final timeout", async () => {
+  using site = await productionFixture(forwarding);
+  const request = site.start("/", navigation);
+  const received = once(request, "response");
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const connect = vi
+    .spyOn(Agent.prototype, "createConnection")
+    .mockImplementationOnce(() => {
+      first.resolve();
+      return undefined;
+    })
+    .mockImplementationOnce(() => {
+      second.resolve();
+      return undefined;
+    });
+  request.end();
   await first.promise;
-  vi.advanceTimersByTime(5_000);
+  vi.advanceTimersByTime(2_000);
   await second.promise;
-  vi.advanceTimersByTime(5_000);
-  await expect(result).resolves.toMatchObject({ status: 504 });
-  expect(calls).toBe(2);
+  vi.advanceTimersByTime(2_000);
+  const [response] = (await received) as [IncomingMessage];
+  expect(response.statusCode).toBe(504);
+  expect(await text(response)).toBe("Gateway Timeout");
+  expect(connect).toHaveBeenCalledTimes(2);
   expect(console.warn).toHaveBeenCalledTimes(2);
   expect(console.warn).toHaveBeenLastCalledWith(expect.stringContaining('"retrying":false'));
   expect(console.log).toHaveBeenCalledTimes(1);
   expect(console.log).toHaveBeenCalledWith(
-    expect.stringContaining('"termination_reason":"upstream_error"'),
+    expect.stringContaining('"termination_reason":"upstream_connect_error"'),
   );
 });
 
@@ -131,10 +161,12 @@ it("recovers a reset on a reused socket without replaying an HTTP error response
 
 it("cancels the header deadline before streaming a long document", async () => {
   const pending = Promise.withResolvers<ServerResponse>();
-  using site = await productionFixture(forwarding, undefined, (_request, response) => {
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    if (request.url === "/warm") return response.end("ok");
     response.write("first");
     pending.resolve(response);
   });
+  await site.read("/warm");
   const request = site.start("/", navigation);
   const received = once(request, "response");
   request.end();
@@ -157,9 +189,11 @@ it.each([
   ["GET", { ...navigation, connection: "Upgrade", upgrade: "websocket" }],
 ] as const)("leaves %s %o outside navigation deadlines", async (method, headers) => {
   const pending = Promise.withResolvers<ServerResponse>();
-  using site = await productionFixture(forwarding, undefined, (_request, response) =>
-    pending.resolve(response),
-  );
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    if (request.url === "/warm") return response.end("ok");
+    pending.resolve(response);
+  });
+  await site.read("/warm");
   const request = site.start("/", headers, method);
   const received = once(request, "response");
   request.end("content-length" in headers ? "x" : undefined);
@@ -183,7 +217,8 @@ it.each([
 ])("does not replay a slow Firefox download marked as a document at %s", async (path) => {
   const started = Promise.withResolvers<void>();
   let calls = 0;
-  using site = await productionFixture(forwarding, undefined, (_request, response) => {
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    if (request.url === "/warm") return response.end("ok");
     calls++;
     setTimeout(() => {
       response
@@ -192,6 +227,7 @@ it.each([
     }, 6_100);
     started.resolve();
   });
+  await site.read("/warm");
   const result = site.read(path, {
     ...navigation,
     accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
