@@ -7,8 +7,6 @@ const ownerKey = "auth.home-draft-owner";
 const archive = (id: string) => homeDraftKey + "." + id;
 
 export function studioHomeDraft(storage: ShellStorage) {
-  const held = new Map<string, string>();
-
   function save(id: string, value: string) {
     const key = archive(id);
     try {
@@ -17,14 +15,14 @@ export function studioHomeDraft(storage: ShellStorage) {
       try {
         storage.set(key, value, "session");
         storage.remove(key);
-        held.delete(id);
       } catch {
-        held.set(id, value);
+        console.warn("Studio could not archive the active draft in either storage area.");
+        return false;
       }
-      return;
+      return true;
     }
-    held.delete(id);
     storage.remove(key, "session");
+    return true;
   }
 
   function restore(id: string, snapshot: string) {
@@ -38,45 +36,49 @@ export function studioHomeDraft(storage: ShellStorage) {
     try {
       storage.set(key, value);
     } catch {
-      storage.set(key, value, "session");
+      try {
+        storage.set(key, value, "session");
+      } catch {
+        console.warn("Studio could not isolate the previous draft.");
+        return false;
+      }
     }
+    return true;
   }
 
-  function reconcile(id?: string | null, retry = true) {
+  function reconcile(id?: string | null, retry = true): false | undefined {
     const previous = storage.get(ownerKey);
     if (previous && previous === id) return;
     const { current, legacy } = storage.localCopies(homeDraftKey);
     if (previous) {
-      const original = held.get(previous) ?? storage.get(archive(previous));
+      const original = storage.get(archive(previous)) ?? storage.get(archive(previous), "session");
       let value = legacy ?? current;
       if (legacy && current && legacy !== current) {
         if (legacy === original) value = current;
-        else if (current !== original) isolate(current);
+        else if (current !== original && !isolate(current)) return false;
       }
-      if (value) save(previous, value);
-      else {
-        held.delete(previous);
+      if (value) {
+        if (!save(previous, value)) return false;
+      } else {
         storage.remove(archive(previous));
         storage.remove(archive(previous), "session");
       }
     } else {
-      if (current) isolate(current);
-      if (legacy && legacy !== current) isolate(legacy);
+      if (current && !isolate(current)) return false;
+      if (legacy && legacy !== current && !isolate(legacy)) return false;
     }
     const latest = storage.localCopies(homeDraftKey);
-    if (storage.get(ownerKey) !== previous) return;
+    if (storage.get(ownerKey) !== previous) return false;
     if (latest.current !== current || latest.legacy !== legacy) {
-      if (retry) reconcile(id, false);
-      return;
+      return retry ? reconcile(id, false) : false;
     }
     if (current !== null || legacy !== null) storage.discard(homeDraftKey, "local");
     if (previous) storage.remove(ownerKey);
     if (!id) return;
-    const saved = held.get(id) ?? storage.get(archive(id)) ?? storage.get(archive(id), "session");
-    if (saved) {
-      restore(id, saved);
-    }
+    const saved = storage.get(archive(id)) ?? storage.get(archive(id), "session");
+    if (saved) restore(id, saved);
   }
+
   function receive(account: SessionAccount) {
     if (account.state !== "signed-in" || !account.user?.id || !account.workspace?.id) return;
     const id = account.user.id;
@@ -85,23 +87,35 @@ export function studioHomeDraft(storage: ShellStorage) {
     const value: unknown = JSON.parse(raw);
     if (
       !isPlainObject(value) ||
+      typeof value.time !== "number" ||
+      value.time > Date.now() ||
+      Date.now() - value.time >= 1800000
+    ) {
+      storage.remove(carryKey, "session");
+      return;
+    }
+    if (
       !isPlainObject(value.owner) ||
       value.owner.id !== id ||
       value.owner.scope !== id + ":" + account.workspace.id ||
       typeof value.home !== "string" ||
       !value.home ||
-      typeof value.time !== "number" ||
-      value.time > Date.now() ||
-      Date.now() - value.time >= 1800000 ||
       storage.get(homeDraftKey) ||
       storage.get(ownerKey) ||
       storage.get(archive(id)) ||
-      held.has(id)
-    )
-      return;
-    restore(id, value.home);
-    if (storage.get(ownerKey) === id && storage.get(homeDraftKey) === value.home)
+      storage.get(archive(id), "session")
+    ) {
       storage.remove(carryKey, "session");
+      return;
+    }
+    try {
+      restore(id, value.home);
+      if (storage.get(ownerKey) !== id || storage.get(homeDraftKey) !== value.home) return false;
+      storage.remove(carryKey, "session");
+    } catch {
+      console.warn("Studio kept the carried draft for another attempt.");
+      return false;
+    }
   }
   return { restore, reconcile, receive };
 }

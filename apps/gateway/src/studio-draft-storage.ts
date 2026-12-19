@@ -23,8 +23,8 @@ export const collectDrafts =
   names +
   String.raw`
 const scope = localStorage.getItem(scopeKey);
-const owner = scope ? await identity('/auth/me') : null;
-if (scope && owner?.scope !== scope) throw Error();
+const owner = await identity('/auth/me');
+if ((owner?.scope ?? null) !== scope) throw Error();
 const payload = {owner, drafts:{}, products:[], incomplete:false};
 const read = (area, key) => {
   const raw = area.getItem(key);
@@ -77,8 +77,11 @@ export const receiveDrafts =
 const {owner, guest, pending, studio, home, drafts, products} = payload;
 let incomplete = payload.incomplete;
 const localScope = localStorage.getItem(scopeKey);
+if (incomplete) throw Error();
+const verified = await identity('/studio/_api/game/auth/me');
+if (!owner && (verified || localScope || localStorage.getItem(scopeKey) ||
+    sessionStorage.getItem(hadSessionKey) === '1')) throw Error();
 if (owner) {
-  const verified = await identity('/studio/_api/game/auth/me');
   if (!verified && !resuming && !localScope &&
       localStorage.getItem('om_od_silent_signin_opt_out') !== '1' &&
       localStorage.getItem('${storageKey("shell", "auth.silent-opt-out")}') !== '1') {
@@ -90,12 +93,12 @@ if (owner) {
       verified.id !== owner.id || (localScope && localScope !== owner.scope) ||
       localStorage.getItem(scopeKey) !== localScope) throw Error();
 }
+const writes = [];
 const store = (area, key, value) => {
   const previous = area.getItem(key);
   if (previous === value) return;
-  if (previous !== null) { incomplete = true; return; }
-  area.setItem(key, value);
-  if (area.getItem(key) !== value) throw Error();
+  if (previous !== null) throw Error();
+  writes.push({area,key,value});
 };
 if (guest && validTime(guest.savedAt) && !owner)
   store(sessionStorage, guestKey, JSON.stringify({text:guest.text, savedAt:guest.savedAt, returnTo:'/'}));
@@ -107,7 +110,7 @@ if (owner && products.length) {
 if (owner && Object.keys(drafts).length) {
   if (!localScope) store(localStorage, scopeKey, owner.scope);
   for (const [name, value] of Object.entries(drafts)) {
-    if (!conversation.test(name) || localStorage.getItem(scopeKey) !== owner.scope) throw Error();
+    if (!conversation.test(name)) throw Error();
     store(localStorage, name, value);
   }
 }
@@ -116,17 +119,35 @@ if (studio) {
   else store(sessionStorage, studioKey, JSON.stringify(studio));
 }
 if (owner && home) {
-  store(sessionStorage, '${storageKey("shell", "auth.studio-home-carry")}', JSON.stringify({owner, home, time:Date.now()}));
+  const carryKey = '${storageKey("shell", "auth.studio-home-carry")}';
+  const previous = JSON.parse(sessionStorage.getItem(carryKey) ?? 'null');
+  if (previous && !validTime(previous.time)) sessionStorage.removeItem(carryKey);
+  if (localStorage.getItem(homeKey) || localStorage.getItem('${storageKey("shell", "auth.home-draft")}') ||
+      localStorage.getItem('${storageKey("shell", "auth.home-draft.")}' + owner.id) ||
+      sessionStorage.getItem('${storageKey("shell", "auth.home-draft.")}' + owner.id)) throw Error();
+  if (!previous || previous.home !== home || previous.owner?.scope !== owner.scope || !validTime(previous.time))
+    store(sessionStorage, carryKey, JSON.stringify({owner, home, time:Date.now()}));
 }
 if (pending) {
-  if (owner || !validTime(pending.savedAt) ||
-      sessionStorage.getItem('${storageKey("shell", "auth.pending-intent")}')) incomplete = true;
-  else {
-    const draft = {action:'create_brief', returnTo:'/', autoResume:false, accountId:null,
-      savedAt:pending.savedAt, idempotencyKey:pending.idempotencyKey,
-      instruction:pending.instruction, homeDraftSnapshot:pending.homeDraftSnapshot};
-    store(sessionStorage, pendingKey, JSON.stringify(draft));
-  }
+  if (owner || guest || !validTime(pending.savedAt) || typeof pending.instruction !== 'string' ||
+      pending.homeDraftSnapshot || sessionStorage.getItem(pendingKey) ||
+      sessionStorage.getItem('${storageKey("shell", "auth.pending-intent")}')) throw Error();
+  store(sessionStorage,guestKey,JSON.stringify({text:pending.instruction,savedAt:pending.savedAt,returnTo:'/'}));
 }
 if (incomplete) throw Error();
+const written = [];
+try {
+  for (const item of writes) {
+    const {area,key,value} = item;
+    if (area.getItem(key) !== null) throw Error();
+    area.setItem(key,value);
+    written.push(item);
+    if (area.getItem(key) !== value) throw Error();
+  }
+} catch (error) {
+  for (const {area,key,value} of written.reverse()) {
+    if (area.getItem(key) === value) area.removeItem(key);
+  }
+  throw error;
+}
 `;

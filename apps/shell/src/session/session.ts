@@ -107,14 +107,9 @@ export function createSession(options: SessionOptions) {
     optional(() => storage.remove(loginPendingKey, "session"));
   }
 
-  const readSummary = sessionReader(
-    options,
-    api,
-    mounted,
-    preview,
-    () => view,
-    () => previousProject,
-  );
+  const snapshot = () => view;
+  const priorProject = () => previousProject;
+  const readSummary = sessionReader(options, api, mounted, preview, snapshot, priorProject);
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
     if (summary.pair !== "previous_account_project") previousProject = undefined;
@@ -134,7 +129,10 @@ export function createSession(options: SessionOptions) {
     ) {
       optional(intents.clear);
     }
-    optional(() => intents.setAccount(account, summary.generation));
+    if (optional(() => intents.setAccount(account, summary.generation)) === false) {
+      publish({ ...accountState("unavailable"), pair: "unavailable" });
+      return false;
+    }
     if (account.state === "signed-in") {
       hadSession = true;
       optedOutInPage = false;
@@ -353,7 +351,7 @@ export function createSession(options: SessionOptions) {
         next.account.state === "signed-in" || next.account.state === "signed-out"
           ? localChange
           : undefined;
-      publish(next, confirmedChange, fromPeer);
+      if (publish(next, confirmedChange, fromPeer) === false) return view.account;
       if (refresh === "revalidate" && next.account.state === "signed-in") options.onRevalidated?.();
       if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
         announce(confirmedChange, completed === "switch");
@@ -778,7 +776,7 @@ export function createSession(options: SessionOptions) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    snapshot: () => view,
+    snapshot,
     abortedReads: () => abortedReads,
     getAccount: (refresh?: boolean) => load(refresh),
     revalidate,

@@ -412,6 +412,8 @@ for (const scenario of [
   "opted out",
   "products over limit",
   "newer draft",
+  "guest switched",
+  "expired carry",
 ]) {
   test("draft carry in one tab: " + scenario, async ({ page, baseURL }, info) => {
     const scoped = [
@@ -420,6 +422,7 @@ for (const scenario of [
       "legacy only",
       "opted out",
       "products over limit",
+      "expired carry",
     ].includes(scenario);
     let recovered = false;
     const handoff = studioGame.services.auth + "/legacy-handoff/start";
@@ -448,6 +451,8 @@ for (const scenario of [
         });
       }
       if (path === "/auth/me" || path === studioGame.services.auth + "/me") {
+        if (!scoped && (url.origin === legacyHost || scenario !== "guest switched"))
+          return route.fulfill({ status: 401 });
         if (
           url.origin === mergedHost &&
           !recovered &&
@@ -528,15 +533,28 @@ for (const scenario of [
         }),
       });
     }
+    if (scenario === "guest switched")
+      await storeValues(page, "session", {
+        [draftKeys.pendingKey]: JSON.stringify({
+          homeDraftSnapshot: "private",
+          instruction: "unsent",
+          savedAt: Date.now(),
+          idempotencyKey: "unique",
+        }),
+      });
     const marker = "od:studio:draft-key:v1";
     const carried = "od.shell.v1.auth.studio-home-carry";
     await page.goto(mergedHost);
+    if (scenario === "expired carry")
+      await storeValues(page, "session", {
+        [carried]: JSON.stringify({ time: 1, home: "expired" }),
+      });
     if (scenario === "opted out")
       await storeValues(page, "local", { om_od_silent_signin_opt_out: "1" });
     if (scenario === "newer draft")
       await storeValues(page, "session", { [draftKeys.guestKey]: "newer" });
     await page.getByRole("link", { name: "Recover" }).click();
-    if (["matched", "guest", "legacy only"].includes(scenario)) {
+    if (["matched", "guest", "legacy only", "expired carry"].includes(scenario)) {
       await expect(page).toHaveURL(mergedHost + "/studio/");
       const [guest, home, secret] = await storedValues(page, "session", [
         draftKeys.guestKey,
@@ -556,7 +574,11 @@ for (const scenario of [
       const back = page.getByRole("link", { name: "Return to the original site" });
       await expect(back).toBeVisible();
       await expect(back).toHaveAttribute("href", legacyHost + "/");
-      if (scenario === "changed" || scenario === "tampered")
+      if (
+        ["changed", "tampered", "guest switched", "products over limit", "attachment"].includes(
+          scenario,
+        )
+      )
         expect(await storedValues(page, "session", [marker, carried, draftKeys.guestKey])).toEqual([
           null,
           null,

@@ -177,7 +177,7 @@
         "apps/gateway/src/statistics-consent-keys.ts": "959cf3e568956841639d36d0492c90b16a716f4bfdb50a3431b4948acffeb5b1",
         "apps/gateway/src/statistics-consent.ts": "b9ed6edacb45b7f919ee891f49898011680c0f9b120259a08534a1b0b5871369",
         "apps/gateway/src/studio-draft-carry.ts": "1d3515b7cc5d3072b2fc11f57aad4ebe3f5dc45c530392ac7eec7a14abca40bc",
-        "apps/gateway/src/studio-draft-storage.ts": "6128eaadf55777c5ccad1a4d523b17c60d25a1d656375a4809f6911d5273e6c3",
+        "apps/gateway/src/studio-draft-storage.ts": "f96462bf72200ceed45ffd8acb737ed5587fe703ffcc2aac8ffc17de5a4aa4fe",
         "apps/gateway/src/studio-game-cover.ts": "d847f2acaed282f1388893191e63487748551cb4d537daaa3334e4f2a920107b",
         "apps/gateway/src/traffic-drill.ts": "ba6d11198212fff7909c8ce57ea4e7a704e239c21004247de6638e8cbe569464",
         "apps/gateway/src/visitor-consent.ts": "8f5707ca5a51bc6f52ccef3c689b5c23988146606e213ca2faff2ae8811de1c1",

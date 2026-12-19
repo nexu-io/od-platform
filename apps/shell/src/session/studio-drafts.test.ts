@@ -70,7 +70,7 @@ it("preserves a newer legacy draft when the scoped copy is older", () => {
   expect(local.getItem(legacy)).toBe("revision-2");
 });
 
-it("keeps the owner draft in memory when the shared archive is full", () => {
+it("keeps the editable copy and blocks the switch when neither archive can be written", () => {
   const local = memoryStore();
   const first = tab(local);
   const set = first.storage.set;
@@ -79,11 +79,17 @@ it("keeps the owner draft in memory when the shared archive is full", () => {
     return set(key, ...args);
   });
   first.restore("alice", "draft-a");
-  first.login("bob");
-  expect(local.getItem(legacy)).toBeNull();
+  local.setItem(legacy, "latest");
+  const switched = pendingIntents(first.storage, true).setAccount({
+    state: "signed-in",
+    user: { id: "bob" },
+  });
+  expect(switched).toBe(false);
+  expect(local.getItem(legacy)).toBe("latest");
+  expect(first.storage.get(home + "-owner")).toBe("alice");
   expect(first.storage.get(home + ".alice")).toBeNull();
-  first.login("alice");
-  expect(local.getItem(legacy)).toBe("draft-a");
+  tab(local).login("alice");
+  expect(local.getItem(legacy)).toBe("latest");
 });
 
 it("recovers an older tab-only archive only for its account", () => {
@@ -193,14 +199,17 @@ it("requires the verified workspace and an empty editor before consuming a carri
       intentGeneration(store)?.id,
     );
   login("bob", "w");
+  expect(store.get(key, "session")).toBeNull();
+  store.set(key, raw, "session");
   login("alice", "other");
   expect(store.get(home)).toBeNull();
-  expect(store.get(key, "session")).toBe(raw);
+  expect(store.get(key, "session")).toBeNull();
+  store.set(key, raw, "session");
   login("alice", "w");
   expect(store.get(home)).toBe("original");
   expect(store.get(key, "session")).toBeNull();
   store.set(key, raw.replace("original", "later"), "session");
   login("alice", "w");
   expect(store.get(home)).toBe("original");
-  expect(store.get(key, "session")).toContain("later");
+  expect(store.get(key, "session")).toBeNull();
 });

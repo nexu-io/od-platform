@@ -106,7 +106,10 @@ export function pendingIntents(storage: Storage, studio = false) {
     if (account.state === "signed-in" && account.user?.id)
       confirmed = { accountId: account.user.id, generation: generation ?? null };
     const owner = confirmed;
-    if (account.state !== "unavailable") home?.reconcile(owner?.accountId);
+    if (account.state !== "unavailable" && home?.reconcile(owner?.accountId) === false) {
+      confirmed = undefined;
+      return false;
+    }
     if (!owner) return;
     const current = intentGeneration(storage);
     if (owner.accountId !== null && (!current || owner.generation !== current.id)) {
@@ -117,7 +120,7 @@ export function pendingIntents(storage: Storage, studio = false) {
     remember(owner, pending === undefined);
     if (pending !== undefined && owner.accountId !== null) {
       restore(pending);
-      if (!pending) home?.receive(account);
+      if (!pending && home?.receive(account) === false) return false;
     }
   }
 
