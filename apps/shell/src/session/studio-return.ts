@@ -67,6 +67,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
   }
 
   async function resume(summary: SessionSummary, signal: AbortSignal, optedOut: () => boolean) {
+    const peer = motion ? studioGame : studioMotion;
     const saved = optional(() => storage.get(resumed, "session"));
     if (saved) {
       const here = location.pathname + location.search + location.hash;
@@ -74,19 +75,44 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         const record: unknown = JSON.parse(saved);
         if (isPlainObject(record) && record.path === here && recent()) {
           if (summary.account.state === "unavailable") return "retry";
-          storage.remove(resumed, "session");
-          if (record.stamp !== sessionStamp(storage) || record.owner !== summary.appUserId) {
+          if (
+            record.stamp !== sessionStamp(storage) ||
+            (record.owner &&
+              record.owner !== summary.appUserId &&
+              (!record.retry || summary.account.state === "signed-in"))
+          ) {
             storage.remove("auth.studio-login." + app, "session");
             return "retry";
           }
-          return record.retry ? "retry" : "restored";
+          if (record.retry && !record.offered) {
+            storage.set(resumed, JSON.stringify({ ...record, offered: true }), "session");
+            return "retry";
+          }
+          if (record.retry) {
+            const other = await sessionApi(peer.services.product, peer.services.auth).summary(
+              true,
+              signal,
+            );
+            if (
+              signal.aborted ||
+              storage.get(resumed, "session") !== saved ||
+              record.stamp !== sessionStamp(storage) ||
+              here !== location.pathname + location.search + location.hash ||
+              other.account.state === "unavailable" ||
+              (other.account.state === "signed-in" &&
+                (!other.appUserId || other.appUserId !== summary.appUserId))
+            )
+              return "retry";
+          }
+          storage.remove(resumed, "session");
+          return "restored";
         }
         storage.remove(resumed, "session");
       } catch {
         return "retry";
       }
     }
-    const search = location.search;
+    const { search, hash } = location;
     const params = new URLSearchParams(search);
     const phase = "?od_studio_resume=" + params.get("od_studio_resume");
     if (location.pathname !== binding.home || (phase !== legacy && phase !== silent)) return;
@@ -117,10 +143,10 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         browserStorage("local").getItem(optOut) !== "1" &&
         storage.get(pending, "session") === raw &&
         location.pathname === binding.home &&
-        location.search === search;
+        location.search === search &&
+        location.hash === hash;
       if (!current() || summary.account.state === "unavailable") return "retry";
       const signedIn = summary.account.state === "signed-in";
-      const peer = motion ? studioGame : studioMotion;
       const other = await sessionApi(peer.services.product, peer.services.auth).summary(
         true,
         signal,
@@ -134,7 +160,11 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
       )
         return "retry";
       const errors = params.getAll("error");
-      if (errors.length && (errors.length !== 1 || errors[0] !== "no_session")) return "retry";
+      if (errors.length && (errors.length !== 1 || errors[0] !== "no_session")) {
+        params.delete("error");
+        history.replaceState(history.state, "", binding.home + "?" + params);
+        return "retry";
+      }
       if (!signedIn && phase === legacy) {
         const nonce = crypto.randomUUID();
         storage.set(
@@ -153,9 +183,9 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         signedIn &&
         !motion &&
         !errors.length &&
-        /^#og_carry=[A-Za-z0-9_-]{1,32768}$/u.test(location.hash)
+        /^#og_carry=[A-Za-z0-9_-]{1,32768}$/u.test(hash)
       )
-        destination.hash += (destination.hash ? "&" : "") + location.hash.slice(1);
+        destination.hash += (destination.hash ? "&" : "") + hash.slice(1);
       const retry =
         !signedIn &&
         phase === silent &&
@@ -165,7 +195,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         JSON.stringify({
           path: destination.pathname + destination.search + destination.hash,
           stamp,
-          owner: summary.appUserId,
+          owner: summary.appUserId ?? owner,
           retry,
         }),
         "session",

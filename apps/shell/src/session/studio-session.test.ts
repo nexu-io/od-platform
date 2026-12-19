@@ -228,6 +228,11 @@ it("rechecks the Game session on a Motion return and retries network failures in
   expect(f.assigned[0]).toContain(studioGame.services.auth + "/legacy-handoff/start?");
   first.dispose();
   history.replaceState(null, "", legacyReturn(f));
+  history.replaceState(null, "", legacyReturn(f) + "&error=network");
+  const error = f.open();
+  expect((await error.getAccount()).state).toBe("unavailable");
+  expect(location.search).not.toContain("error");
+  error.dispose();
   f.fail(studioGame.services.product + "/account/summary");
   const back = f.open();
   expect((await back.getAccount()).state).toBe("unavailable");
@@ -293,6 +298,13 @@ it("keeps a successful Game draft carry intact and skips a second login", async 
   await f.open().getAccount();
   expect(replace).toHaveBeenCalledWith(location.origin + path + "#project/7&og_carry=draft");
   expect(f.assigned).toHaveLength(1);
+  history.replaceState(null, "", path + "#project/7&og_carry=draft");
+  f.user("bob");
+  const changed = f.open();
+  expect((await changed.getAccount()).state).toBe("unavailable");
+  expect((await changed.getAccount(true)).state).toBe("unavailable");
+  f.user("alice");
+  expect((await changed.getAccount(true)).state).toBe("signed-in");
 });
 it.each(["timeout", "unknown", "network_error"])(
   "keeps a private project in place on %s",
