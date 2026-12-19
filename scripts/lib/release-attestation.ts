@@ -51,8 +51,8 @@ export async function verifyReleaseAttestation(
     throw new Error("Design requires a platform builder SHA");
   if (!signer) throw new Error("No trusted build workflow for this App release");
   // The descriptor binds the product source and all file hashes; the certificate identifies the platform builder.
-  try {
-    await execute(
+  const verify = (ref: string) =>
+    execute(
       "gh",
       [
         "attestation",
@@ -61,9 +61,9 @@ export async function verifyReleaseAttestation(
         "--repo",
         "nexu-io/od-platform",
         "--cert-identity",
-        `https://github.com/nexu-io/od-platform/.github/workflows/${signer}.yml@refs/heads/main`,
+        `https://github.com/nexu-io/od-platform/.github/workflows/${signer}.yml@${ref}`,
         "--source-ref",
-        "refs/heads/main",
+        ref,
         ...(source ? ["--source-digest", source] : []),
         "--deny-self-hosted-runners",
         "--predicate-type",
@@ -71,7 +71,15 @@ export async function verifyReleaseAttestation(
       ],
       { timeout: 120_000 },
     );
-  } catch {
-    throw new Error("App release provenance verification failed");
+  const refs = ["refs/heads/main"];
+  if (app === "design" && environment === "test" && signer === "build-test-app")
+    refs.push("refs/heads/feat/design-gateway");
+  for (const ref of refs) {
+    try {
+      await verify(ref);
+      return;
+    } catch {
+      if (ref === refs.at(-1)) throw new Error("App release provenance verification failed");
+    }
   }
 }

@@ -403,3 +403,27 @@ Use the Game procedure above with these differences.
   fingerprint, generation and selected version. Run finish-hosts with those hosts,
   --readback, --image and --image-receipt. Use the five-line OGSD receipt format
   with first line `Design gateway sha256:...`. Preserve old assets throughout.
+
+### Fixed Test before the platform merge
+
+Use the reviewed `feat/design-gateway` head for Design only. A repository
+administrator pins its full commit in `OD_DESIGN_TEST_BUILDER_SHA` for the
+approved build window. Leave this variable unset otherwise. Record the
+reviewed builder and product SHAs independently of the artifact. Dispatch
+`build-test-app.yml` on that exact branch with `app=design` and
+`source=<reviewed cloud/main tip>`. Clear the variable after the builds.
+Only the existing main workflow and this exact Design Test workflow ref
+are accepted with the pinned builder digest. Neither a PR ref nor a run
+of the old rehearsal qualifies. Keep Motion and Game builds on main.
+This workflow grants no archive, pointer, image or Orbit permissions.
+
+On `apps-test.powerformer.net` retain bundled Motion, the existing Game
+partition and home, the Motion services and `om_session`. Append the fixed
+Design service with `features.platformSession=true`, append `design` to
+`appDelivery` and set `designTestPartition=design-mount-fixed-test` in the
+Test chart. The [mounted API](design-assertion.md#opt-in-test-gateway)
+must use its own gateway-only listener and a matching fixed-test verifier.
+Do not change the standalone Design callback. Leave this opt-in disabled
+until the gateway image, Access check, both graphs and frame bindings are
+reviewed. Disable Design and remove its signing and frame settings together
+to return to the two-product registry.
