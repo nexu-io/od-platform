@@ -1,4 +1,6 @@
 import mount from "../../../registry/game-mount.json" with { type: "json" };
+import { overlayOrigin } from "../../../registry/ogsd-game.ts";
+import { productionOrigin } from "../../../registry/production-site.ts";
 import { motionMount } from "../../../registry/shell-mount.ts";
 import { productionGameRegistry, separateGame } from "./ogsd.ts";
 import type { PublishedRegistry } from "./registry.ts";
@@ -208,3 +210,63 @@ it.each(["0", "1"])("reports Game storage for fetch and media (trial %s)", async
     expect((await read("/")).headers.get(report)).not.toContain(storage);
   }
 });
+
+it.each([
+  [overlayOrigin, "https://vela-api.powerformer.net", "https://amr-api.open-design.ai"],
+  [productionOrigin, "https://amr-api.open-design.ai", "https://vela-api.powerformer.net"],
+] as const)(
+  "scopes guide reports to mounted Motion and its own identity service on %s",
+  async (exitOrigin, identity, other) => {
+    vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", "1");
+    const enforced = "script-src 'self'; style-src 'self'; frame-src 'none'";
+    vi.stubEnv("OD_CSP", enforced);
+    const read = gameReader({
+      ...motionMount,
+      exitOrigin,
+      serviceBase: motionMount.servicePrefix,
+      products: [{ name: "motion" }],
+    });
+    const page = await read("/motion");
+    expect(page.headers.get(enforce)).toBe(enforced);
+    const policy = page.headers.get(report)!;
+    const files = "https://r.open-design.ai/files/";
+    const nonce = policy.match(/'nonce-[^']+'/u)?.[0];
+    expect(nonce).toBeTruthy();
+    const directives = policy.split("; ");
+    expect(directives).toEqual(
+      expect.arrayContaining([
+        "base-uri " + files,
+        "script-src 'self' " + nonce,
+        "style-src-attr 'unsafe-inline'",
+        "img-src 'self' data: " + files,
+        "media-src 'self' " + files,
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+      ]),
+    );
+    expect(policy).toContain(`frame-src 'self' blob: ${identity} ${files}`);
+    expect(policy).toContain(
+      `connect-src 'self' ${files} https://tracert-analytics.com/t/events https://api.github.com/repos/nexu-io/openmotion`,
+    );
+    const external = directives
+      .find((value) => value.startsWith("script-src-elem "))
+      ?.split(" ")
+      .filter((part) => part.startsWith("https:"));
+    expect(external).toHaveLength(2);
+    for (const url of external ?? []) {
+      expect(url.startsWith(files)).toBe(true);
+      expect(url.slice(files.length)).toMatch(/^[a-f0-9]{64}$/u);
+    }
+    for (const kind of ["script", "style"]) {
+      const directive = directives.find((value) => value.startsWith(kind + "-src-elem "));
+      expect(directive).toContain(`'self' ${nonce} ${files}`);
+      expect(directive?.match(/'sha256-[a-zA-Z0-9+/]{43}='/gu)).toHaveLength(
+        kind === "script" ? 3 : 1,
+      );
+      expect(directive).not.toContain("unsafe-inline");
+    }
+    expect(policy).not.toContain(other);
+    expect(policy).not.toMatch(/\*|unsafe-eval|report-(?:to|uri)/u);
+    expect((await read("/motion/unknown")).headers.get(report)).not.toContain(files);
+  },
+);
