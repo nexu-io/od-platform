@@ -4,7 +4,6 @@ import {
   productionRoute,
   type ProductionSite,
 } from "./production-route.ts";
-import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
   Agent as HttpAgent,
   request as httpRequest,
@@ -22,7 +21,8 @@ import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
 import { GameForwardObservation } from "./game-forward-observation.ts";
-import { noteGameForward } from "./request-observation.ts";
+import { identifySiteError, rawSiteError } from "./site-response.ts";
+import { beginSiteRequest, noteGameForward } from "./request-observation.ts";
 
 type Site = NonNullable<ReturnType<typeof readGameFullSite>>;
 const idleMs = 3_600_000;
@@ -40,6 +40,7 @@ function endToEnd(message: IncomingMessage, isolate = false) {
     "transfer-encoding",
     "upgrade",
   ]);
+  if (message.statusCode) skip.add("x-od-request-id");
   for (const token of message.headers.connection?.split(",") ?? [])
     skip.add(token.trim().toLowerCase());
   const headers: OutgoingHttpHeaders = Object.create(null);
@@ -229,6 +230,7 @@ function tunnel(
   reply: IncomingMessage,
   data: Buffer,
   isolate: boolean,
+  requestId: string,
 ) {
   peer.on("error", () => client.destroy());
   if (client.destroyed || !client.writable) {
@@ -238,6 +240,7 @@ function tunnel(
   client.once("close", () => peer.destroy());
   peer.once("close", () => client.destroy());
   const headers = endToEnd(reply, isolate);
+  headers["x-od-request-id"] = requestId;
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
     for (const value of [values].flat()) lines.push(key + ": " + value);
@@ -316,8 +319,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
   let unknownIpTotal = 0;
 
   function forward(request: IncomingMessage, response: ServerResponse, head?: Buffer) {
-    const started = performance.now();
-    const startedAt = Date.now();
+    const log = beginSiteRequest(request, response);
+    response.setHeader("X-OD-Request-Id", log.requestId);
     const client = request.socket;
     const ip =
       "production" in config
@@ -328,6 +331,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       console.warn(JSON.stringify({ event: "game_unknown_client_ip", total: unknownIpTotal }));
     }
     if (!ip) {
+      response.once("finish", () => log.record(400));
       response.writeHead(400).end();
       return;
     }
@@ -340,19 +344,12 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     };
     let reply: IncomingMessage | null = null;
     let observation = new GameForwardObservation();
-    const observed = noteGameForward(response, null, observation);
+    noteGameForward(response, null, observation);
     function record() {
-      if (observed) return;
-      console.log(
-        JSON.stringify({
-          event: "game_forward",
-          backend: GAME_PRODUCT,
-          upstream_status: reply?.statusCode ?? null,
-          duration_ms: performance.now() - started,
-          request_started_at: new Date(startedAt).toISOString(),
-          timestamp: new Date().toISOString(),
-          ...observation.fields(),
-        }),
+      log.record(
+        response.headersSent ? response.statusCode : (reply?.statusCode ?? null),
+        reply,
+        observation,
       );
     }
     let closed = false;
@@ -400,6 +397,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           console.warn(
             JSON.stringify({
               event: "game_document_interrupted",
+              request_id: log.requestId,
               reason,
               retrying,
               ...progress.fields(),
@@ -409,8 +407,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           fail(navigation && reason === "connect_timeout");
           return;
         }
-        metrics?.gameDocumentRetry(performance.now() - started);
-        observation = new GameForwardObservation();
+        metrics?.gameDocumentRetry(performance.now() - log.started);
+        observation = new GameForwardObservation(observation);
         noteGameForward(response, null, observation);
         outbound = startAttempt(true);
         outbound.end();
@@ -501,7 +499,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         observation.headers();
         response.detachSocket(client);
         record();
-        tunnel(client, head, peer, incoming, data, isolate);
+        tunnel(client, head, peer, incoming, data, isolate, log.requestId);
       });
       outbound.end();
     } else if (navigation) {
@@ -520,8 +518,13 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
   return {
     handle(request: IncomingMessage, response: ServerResponse) {
       const destination = destinationFor(request, false);
-      if (destination === "too-long") response.writeHead(414).end();
-      else if (destination === "invalid") response.writeHead(400).end();
+      function reject(status: number) {
+        identifySiteError(request, response);
+        if (status === 503) response.setHeader("Connection", "close");
+        response.writeHead(status).end();
+      }
+      if (destination === "too-long") reject(414);
+      else if (destination === "invalid") reject(400);
       else if (
         destination !== "upstream" &&
         !(
@@ -531,8 +534,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         )
       )
         return false;
-      else if (production && !production.forward) response.writeHead(404).end();
-      else if (draining()) response.writeHead(503, { Connection: "close" }).end();
+      else if (production && !production.forward) reject(404);
+      else if (draining()) reject(503);
       else forward(request, response);
       return true;
     },
@@ -541,11 +544,11 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       client.on("error", () => client.destroy());
       const destination = destinationFor(request, true);
       if (destination === "too-long") {
-        socket.end("HTTP/1.1 414 URI Too Long\r\nConnection: close\r\n\r\n");
+        socket.end(rawSiteError(414, request));
         return;
       }
       if (draining()) {
-        socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        socket.end(rawSiteError(503, request));
         return;
       }
       if (
@@ -557,7 +560,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           !(destination === "studio" && gameStudioPath(request.url?.split("?", 1)[0] ?? ""))) ||
         request.headers.upgrade?.toLowerCase() !== "websocket"
       ) {
-        socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        socket.end(rawSiteError(400, request));
         return;
       }
       sockets.add(client);

@@ -137,8 +137,16 @@ gateway's duration histogram buckets.
 
 ### Game full-site forwarding diagnostics
 
-On full-site forwards, `http_request_completed` and the fallback `game_forward` log
-the request start and end (`request_started_at`, `timestamp`) and these additional fields.
+Search for the response's `X-OD-Request-Id` as `request_id`. The gateway generates
+one ID per request, including local errors and WebSocket handshakes. A downstream
+cache may replay the ID of the response it stored. If the ID is unavailable, use
+`request_started_at`, `timestamp` and the validated `cf_ray` and `alb_trace` fields.
+Only the Root and Self identifiers from `X-Amzn-Trace-Id` are retained.
+
+Look in `http_request_completed` when HTTP observation is enabled. Otherwise use
+`game_forward`, which also covers upgrades and rejections before the request
+listener runs. Parser errors such as 431 have no parsed headers to correlate.
+Neither event includes raw request data or error text. IDs stay out of metric labels.
 
 - `termination_reason` records the first observed interruption. Values are
   `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
@@ -150,30 +158,14 @@ the request start and end (`request_started_at`, `timestamp`) and these addition
   `new` or `reused` according to the Node HTTP client.
 - `upstream_header_wait_ms` runs from connection and request flush (whichever is
   later) until headers or interruption. It is null if this wait never began.
+- `upstream_status` is the final HTTP status from Game or null if no reply arrived.
+  `upstream_duration_ms` measures time across attempts until headers or failure.
+  `upstream_retried` indicates whether another attempt started. `duration_ms`
+  includes response streaming.
 
 Use these fields together. A null `upstream_status` and the legacy `error_origin`
 alone cannot identify which peer closed first. Upgrade logging covers the handshake
-only. No request data or error text is added to the events or metric labels.
-
-### Game full-site forwarding diagnostics
-
-On full-site forwards, `http_request_completed` and the fallback `game_forward` log
-the request start and end (`request_started_at`, `timestamp`) and these additional fields.
-
-- `termination_reason` records the first observed interruption. Values are
-  `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
-  or TLS establishment), `upstream_error` (after connection), `drain_timeout` (forced
-  shutdown) or null. A completed 502 can still indicate an upstream failure.
-  Forced shutdown also marks other unfinished HTTP completion events.
-- `upstream_phase` records `connecting`, `sending_request`, `waiting_headers` or
-  `headers_received` at interruption or completion. `upstream_socket` is `unassigned`,
-  `new` or `reused` according to the Node HTTP client.
-- `upstream_header_wait_ms` runs from connection and request flush (whichever is
-  later) until headers or interruption. It is null if this wait never began.
-
-Use these fields together. A null `upstream_status` and the legacy `error_origin`
-alone cannot identify which peer closed first. Upgrade logging covers the handshake
-only. No request data or error text is added to the events or metric labels.
+only.
 
 ### Legacy Motion API
 

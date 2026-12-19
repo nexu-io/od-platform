@@ -231,6 +231,15 @@ it("does not replay a stalled fresh connection after the two-second connect time
   vi.advanceTimersByTime(2_000);
   const [response] = (await received) as [IncomingMessage];
   expect(response.statusCode).toBe(504);
+  const id = response.headers["x-od-request-id"];
+  expect(id).toBeTruthy();
+  expect(JSON.parse(String(vi.mocked(console.log).mock.calls[0]?.[0]))).toMatchObject({
+    request_id: id,
+    status: 504,
+    upstream_status: null,
+    upstream_retried: connect.mock.calls.length > 1,
+    upstream_duration_ms: expect.any(Number),
+  });
   expect(await text(response)).toBe("Gateway Timeout");
   expect(connect).toHaveBeenCalledTimes(1);
   expect(console.warn).toHaveBeenCalledTimes(1);
@@ -357,6 +366,7 @@ it("recovers a reset on a reused socket without replaying an HTTP error response
     body: "unavailable",
   });
   expect(calls).toBe(2);
+  expect(console.log).toHaveBeenLastCalledWith(expect.stringContaining('"upstream_retried":true'));
   expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"reason":"reset"'));
 });
 

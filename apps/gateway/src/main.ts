@@ -12,6 +12,7 @@ import { gamePointerApp, motionTestKey, mountedReader } from "./game-mount.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { productionRequestListener } from "./production-site.ts";
+import { attachSiteErrors, SiteResponse } from "./site-response.ts";
 import { gameFullSite, productionListener } from "./game-full-site.ts";
 import type { GatewayOptions } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
@@ -268,7 +269,8 @@ const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const site = productionSite
   ? productionListener(productionSite, () => draining, metrics)
   : fullSite && gameFullSite(fullSite, () => draining, metrics);
-const server = createServer(httpTimeouts, (request, response) => {
+const serverOptions = site ? { ...httpTimeouts, ServerResponse: SiteResponse } : httpTimeouts;
+const server = createServer(serverOptions, (request, response) => {
   if (observationEnv)
     observeRequest(
       request,
@@ -292,7 +294,10 @@ const server = createServer(httpTimeouts, (request, response) => {
   return handleRequest(request, response);
 });
 
-if (site) server.on("upgrade", site.upgrade);
+if (site) {
+  server.on("upgrade", site.upgrade);
+  attachSiteErrors(server);
+}
 
 process.on("SIGTERM", () => {
   if (shuttingDown) return;
