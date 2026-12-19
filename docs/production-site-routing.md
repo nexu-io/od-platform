@@ -68,8 +68,11 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
   credit top-ups retain the local subscription fallback.
 - When Game starts with Motion disabled or Motion fails to start,
   `pairedGame` is false. Only this mode accepts `GET /api/game/account/billing`
-  with the Game session alone. The shell keeps checkout and cross-product
-  publishing disabled. Publishing always requires both mounts and matching
+  with the Game session alone. The standalone header opens the same-origin
+  `/auth/upgrade-handoff` in the current browser tab. Signed-in links bind the
+  external account and active workspace. Confirmed guests get an unbound link.
+  Billing availability controls the plan and balance independently of this link.
+  SDK checkout stays disabled. Publishing always requires both mounts and matching
   sessions. A failed paired request never retries on the standalone path.
 - The [internal service pair](../registry/production-services.json) must match
   the enabled entries in the signed delivery registry. Each mount has its own

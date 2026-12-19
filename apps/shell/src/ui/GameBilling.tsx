@@ -1,5 +1,5 @@
 import type { BillingSummary } from "@opendesignai/contracts";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { gameSubscription } from "../../../../registry/ogsd-game.ts";
 import type { Shell } from "../shell.ts";
 import { useShell, useShellLanguage } from "./context.ts";
@@ -50,6 +50,36 @@ export function FixedGameBilling({
   );
 }
 
+function StandalonePricing() {
+  const { session, headerPricingLink } = useShell();
+  useSyncExternalStore(session.subscribe, session.snapshot);
+  const [entry, setEntry] = useState(() => crypto.randomUUID());
+  const link = headerPricingLink(entry);
+  if (!link) return null;
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 && event.button !== 1) return;
+    const current = headerPricingLink(entry);
+    if (!current) return event.preventDefault();
+    event.currentTarget.href = current.href;
+    const modified = event.ctrlKey || event.shiftKey || event.metaKey || event.altKey;
+    const sameTab = !current.detached && event.button === 0 && !modified;
+    if (sameTab) event.preventDefault();
+    void current.open(event.detail === 0 ? "keyboard" : "pointer", sameTab);
+    setEntry(crypto.randomUUID());
+  }
+  return (
+    <a
+      href={link.href}
+      onClick={follow}
+      onAuxClick={follow}
+      target={link.detached ? "_blank" : undefined}
+      rel={link.detached ? "noopener noreferrer" : undefined}
+    >
+      Pricing
+    </a>
+  );
+}
+
 export function GameBilling({
   game,
   pricing,
@@ -82,6 +112,7 @@ export function GameBilling({
   return (
     <>
       <Plan summary={state.billing} />
+      {game.standalone && pricing === gameSubscription && <StandalonePricing />}
       {enabled && (
         <button type="button" disabled={opening} onClick={() => void open()}>
           {opening ? t("Loading…") : "Pricing"}

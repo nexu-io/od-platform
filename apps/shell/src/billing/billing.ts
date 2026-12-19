@@ -180,7 +180,8 @@ export function createBilling(options: Options) {
     entryId: string,
     badge?: { campaignId: string; placement: string },
   ) {
-    const target = billingUrl(links.pricing, location.origin);
+    const standalone = game?.standalone && links.pricing === gameSubscription;
+    const target = billingUrl(standalone ? "/pricing" : links.pricing, location.origin);
     if (!target) return;
     const publicPricing = isPublicPricingPath(target.pathname);
     if (links.pricing?.startsWith("/") && !publicPricing) return;
@@ -193,18 +194,22 @@ export function createBilling(options: Options) {
         mode: pricingMode(Boolean(desktop)),
         state: account.account.state,
       });
-    const href = pricingHref(target, account, session.billingHandoff(), {
+    if (standalone && (account.busy || account.loading)) return;
+    const handoff = session.billingHandoff(standalone);
+    const link = pricingHref(target, account, handoff, {
       source: "header_pricing",
       trackingProduct: product.trackingProduct,
       entryId,
       at,
-      attribution,
+      attribution: standalone ? { entrySource: "header_pricing" } : attribution,
       explicit: !publicPricing || Boolean(target.search || target.hash),
     });
+    const href = standalone ? bindGamePricing(link, handoff, account, session.snapshot()) : link;
     if (!href) return;
+    const mode = pricingMode(Boolean(desktop));
     return {
       href,
-      detached: detachedPricing(product, pricingMode(Boolean(desktop))),
+      detached: standalone ? mode !== "web" : detachedPricing(product, mode),
       click(page: "explore" | "studio", method: "keyboard" | "pointer") {
         const { billing } = account;
         const hookId = "header_pricing";
