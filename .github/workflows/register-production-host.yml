@@ -19,6 +19,14 @@ on:
         description: Pulled production host digest (sha256)
         type: string
         required: true
+      management_checks:
+        description: Choose operator only after internal preflight and freeze confirmation for both apps
+        type: choice
+        required: true
+        default: workflow
+        options:
+          - workflow
+          - operator
       destination:
         description: Orbit app (gateway Test and Prod, or Cover Test only)
         required: true
@@ -164,17 +172,18 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Check both applications and register one release
+      - name: Register one verified release
         env:
           DIGEST: ${{ needs.verify.outputs.digest }}
           ARCHIVED: ${{ needs.archive.outputs.archived_digest }}
           SMOKED: ${{ needs.smoke.outputs.digest }}
-          ORBIT_HOST_READER: ${{ secrets.ORBIT_HOST_READER }}
-          ORBIT_HOST_SPONSOR: ${{ vars.ORBIT_HOST_SPONSOR }}
+          MANAGEMENT_CHECKS: ${{ inputs.management_checks }}
+          ORBIT_HOST_READER: ${{ inputs.management_checks == 'workflow' && secrets.ORBIT_HOST_READER || '' }}
+          ORBIT_HOST_SPONSOR: ${{ inputs.management_checks == 'workflow' && vars.ORBIT_HOST_SPONSOR || '' }}
           ORBIT_BUILD_TOKEN: ${{ (inputs.destination == 'app_3c25fc36b31149c5a31a993e0ab9ba64' && secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN) || (inputs.destination == 'app_134d01e0a32c4d94b14ee2371d3410e1' && secrets.ORBIT_OD_COVER_BUILD_TOKEN) || '' }}
         run: |
           set -euo pipefail
           export -n ORBIT_HOST_READER ORBIT_HOST_SPONSOR ORBIT_BUILD_TOKEN
           printf '%s\0%s\0%s' "$ORBIT_HOST_READER" "$ORBIT_HOST_SPONSOR" "$ORBIT_BUILD_TOKEN" |
             node scripts/releases/register-production-host.ts "$SOURCE" "$BUILD_RUN" "$BUILD_ATTEMPT" \
-              "$DESTINATION" "$DIGEST" "$ARCHIVED" "$SMOKED" >> "$GITHUB_STEP_SUMMARY"
+              "$DESTINATION" "$DIGEST" "$ARCHIVED" "$SMOKED" "$MANAGEMENT_CHECKS" >> "$GITHUB_STEP_SUMMARY"

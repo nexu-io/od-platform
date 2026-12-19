@@ -189,34 +189,97 @@ registration; its original source and build identities are retained.
 
 ### Registering a signed production host
 
-Orbit cannot condition release creation on the current target settings. **The
-operator must confirm and record a configuration freeze for both applications
-before dispatch.** Keep the freeze through the final deployment check. If you
-cannot confirm the freeze, stop.
+Orbit cannot condition release creation on target settings. **Confirm and record
+a configuration freeze for both applications before dispatch.** Pause concurrent
+registrations and keep the freeze in place until the final deployment check.
+Confirm `autoDeploy` is explicitly `off` for gateway Test and Prod and Cover
+Test before dispatch. Recheck these settings and both deployment histories
+before lifting the freeze. Stop if any check or the freeze cannot be confirmed.
 
-1. Confirm `autoDeploy` is explicitly `off` on the gateway's Test and Prod targets
-   and on Cover's only target, Test. Pause concurrent registrations. The
-   `orbit-test` reader must be able to list targets, releases and deployments
-   for both applications.
-2. Run [Register production gateway host](../.github/workflows/register-production-host.yml)
-   on `main` for one destination. Supply the reviewed main SHA, original production
-   build run ID and attempt, and the pulled digest. Keep those inputs identical
-   across destinations. Test and Prod share one gateway release.
-3. Record the release ID. Once Orbit returns a readable registration receipt,
-   the workflow rechecks all targets and scans both deployment histories for that ID. A
-   deployment can appear later. Before lifting the freeze, check Orbit again
-   for any pending or started deployment and confirm all targets still show
-   `off`. Test verification and production approval remain separate steps.
+Run [Register production gateway host](../.github/workflows/register-production-host.yml)
+on `main` for one destination. Supply the reviewed main SHA, original production
+build run ID and attempt, and the pulled digest. Test and Prod share one gateway
+release. Both modes require signature verification, isolated smoke and Test
+archival of the same digest. Test verification and production approval remain
+separate steps.
 
-If a check fails or the write outcome is uncertain, **stop and alert the release
-owner**. Orbit may have created the release even if the POST timed out or the
-workflow could not parse the response. In that case the automated checks
-after the POST did not run. Keep the freeze in place and use read-only Orbit
-access to look up the application ID, build ID and digest from the error.
-If the release exists, record its ID and check both applications' targets and
-deployments. If the outcome remains unclear or the records conflict, stop.
-Consider a retry only after confirming the release is absent and all targets
-remain off. Do not initiate a rollback or promotion without separate approval.
+- `management_checks=workflow` (default) uses the sponsored `orbit-test` reader
+  to check both applications' release histories and targets. It reuses an exact
+  release, rejects conflicts and checks targets and deployments after a new
+  registration. A failed read stops the job. It never switches modes.
+- `management_checks=operator` assigns **all management checks** to the operator
+  on the internal network. Complete the preflight below **before dispatch**.
+  The runner makes no management reads. It sends one release POST using the
+  destination build token and verifies the response. The job summary records
+  `management_checks=operator` and the release ID. A successful job still
+  requires the manual postflight.
+
+#### Operator checks on the internal network
+
+Use an authorized read-only Orbit CLI session. Record the operator, freeze
+window, input SHA, build ID, digest, destination and check results. Use Bash
+and jq. Set `N` and `K` to the original build run and attempt, and `D` to the
+full `sha256:` digest. Run this before dispatch and again after registration.
+Leave `RELEASE_ID` empty for preflight. Set it to the returned release ID for
+postflight. The commands print only target settings and matching records.
+
+```bash
+set -euo pipefail
+gateway=app_3c25fc36b31149c5a31a993e0ab9ba64
+cover=app_134d01e0a32c4d94b14ee2371d3410e1
+build_id="nexu-io/od-platform:${N:?}.${K:?}"
+for app in "$gateway" "$cover"; do
+  orbit apps get "$app" | jq -e --arg app "$app" '
+    select(.app.id == $app and (.app | has("archived_at")) and .app.archived_at == null) |
+    [.targets[] | {app_id, environment_id, autoDeploy: (.config_json | fromjson | .autoDeploy)}]'
+  for kind in releases deployments; do
+    offset=0
+    while true; do
+      if [[ "$kind" == releases ]]; then
+        page=$(orbit releases list "$app" --query limit=100 --query "offset=$offset")
+      else
+        page=$(orbit deployments list --query "appId=$app" --query limit=100 --query "offset=$offset")
+      fi
+      count=$(jq -er --arg app "$app" --arg kind "$kind" '
+        .items | select(type == "array" and length <= 100 and all(
+          .app_id == $app and
+          (if $kind == "releases" then
+            (.build_id | type == "string") and (.digest | type == "string")
+          else (.release_id | type == "string" and length > 0) end))) | length' <<< "$page")
+      jq --arg kind "$kind" --arg build "$build_id" --arg digest "${D:?}" --arg id "${RELEASE_ID:-}" '
+        .items[] |
+        if $kind == "releases" then
+          select(.build_id == $build or .digest == $digest) |
+          {app_id, id, build_id, digest, source_sha, available}
+        else
+          select($id != "" and .release_id == $id) |
+          {app_id, id, release_id, environment_id, status}
+        end' <<< "$page"
+      if (( count < 100 )); then break; fi
+      offset=$((offset + 100))
+    done
+  done
+done
+```
+
+1. **Before dispatch**, require exactly gateway Test and Prod and Cover Test.
+   All three targets must belong to the expected app and show `autoDeploy`
+   explicitly set to `off`. Check every page of both release histories. Expect
+   no match on build ID or digest. If the pair already exists, stop and
+   reconcile it. A partial match or duplicate is a conflict. Never submit
+   another POST to investigate a match.
+2. **After registration**, repeat the target checks and require exactly one
+   matching available release on the selected app. Verify its ID, build ID,
+   source SHA and digest against the receipt and inputs. Neither application's
+   deployment history may reference that release ID, regardless of status.
+   A deployment can appear later. Check again before lifting the freeze.
+3. **On a failed or incomplete check, stop and alert the release owner.**
+   If the POST times out or the response is unreadable, the release may exist.
+   Keep the freeze. Use the same read-only lookup by build ID and digest,
+   then repeat with any matching release ID to check both deployment histories.
+   Never retry while the result is uncertain. Consider a retry only after
+   confirming absence and all three targets remain off. Rollback and promotion
+   require separate approval.
 
 ### Coalescing main image publications
 
