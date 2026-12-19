@@ -54,6 +54,20 @@ until its owner provisions it. The optional product `expectedDigest` is for
 an independently reviewed lane backend image pin when no separate Orbit app exists.
 Fixed targets must have Orbit approved generation and Argo observations.
 
+On fixed Test the public HTTPS probe and the Orbit service address are distinct.
+Only the registered Test app in the openmotion namespace on refly-test-eks can
+match the internal gateway URL. Probes still use the public HTTPS origin.
+The catalog's optional `registryScopes` lists complete product sets visible to
+the probe. Fixed Test requires Motion and Game, with Design visible only to
+admitted clients. Every set must contain all configured backend apps.
+Without explicit sets the backend app names define the expected registry.
+A registry entry alone grants no backend coverage. The multi-product sets
+block single-product promotion even when the requested backend is healthy.
+
+During rollback, check the Orbit receipt for each distinct serving image
+against the fixed Test source, run, artifact and digest before reading the
+isolated archive. Never reuse the desired image's receipt for another Pod.
+
 The readers join the Orbit desired generation's deployment/release, observed
 digest and observation time; Argo sync, health and generation; Deployment
 generation, pinned container digest and all its ReplicaSet-owned Pods (including

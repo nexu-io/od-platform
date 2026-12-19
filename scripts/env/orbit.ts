@@ -10,6 +10,7 @@ import {
   rows,
   timestamp,
 } from "./types.ts";
+import catalog from "./catalog.json" with { type: "json" };
 import design from "../lib/design-gateway.json" with { type: "json" };
 import type { Environment, Layer, Readers } from "./types.ts";
 
@@ -26,8 +27,11 @@ export interface OrbitEvidence extends Layer {
   backend: string | null;
 }
 
-async function findRelease(readers: Readers, app: string, releaseId: unknown) {
-  if (!identifier(releaseId)) return null;
+async function findRelease(
+  readers: Readers,
+  app: string,
+  matches: (release: Record<string, unknown>) => boolean,
+) {
   const seen = new Set<string>();
   for (let offset = 0; offset < 100_000; offset += 100) {
     const response = record(
@@ -42,7 +46,7 @@ async function findRelease(readers: Readers, app: string, releaseId: unknown) {
       ]),
     );
     const items = rows(response.items);
-    const found = items.find((item) => item.id === releaseId && item.app_id === app);
+    const found = items.find((item) => item.app_id === app && identifier(item.id) && matches(item));
     if (found) return found;
     if (
       items.length < 100 ||
@@ -63,6 +67,27 @@ function hasTestOnlyTag(uri: unknown) {
 
 const designRef = "refs/heads/feat/design-gateway";
 
+function fixedTarget(config: Environment) {
+  return (
+    config.orbitApp === design.appId &&
+    config.orbitEnvironment === "test" &&
+    config.url === "https://" + design.host &&
+    (config.orbitTargetUrl ?? config.url) === config.url
+  );
+}
+
+function matchesTarget(config: Environment, url: unknown) {
+  const fixed = catalog.environments.test;
+  return (
+    httpsOrigin(url) === (config.orbitTargetUrl ?? config.url) ||
+    (fixedTarget(config) &&
+      config.namespace === fixed.namespace &&
+      config.cluster === fixed.cluster &&
+      config.gateway === fixed.gateway &&
+      url === `http://${fixed.gateway}.${fixed.namespace}.svc.cluster.local`)
+  );
+}
+
 function fixedDesignReceipt(
   config: Environment,
   app: string,
@@ -76,10 +101,7 @@ function fixedDesignReceipt(
   return Boolean(
     run &&
     app === config.orbitApp &&
-    app === design.appId &&
-    config.orbitEnvironment === "test" &&
-    config.url === "https://" + design.host &&
-    (config.orbitTargetUrl ?? config.url) === config.url &&
+    fixedTarget(config) &&
     release?.source_ref === designRef &&
     release.source_sha === design.source &&
     release.build_url === "https://github.com/nexu-io/od-platform/actions/runs/" + run[1] &&
@@ -90,6 +112,18 @@ function fixedDesignReceipt(
     artifact.tag === undefined &&
     artifact.scope === undefined,
   );
+}
+
+export async function servingDesignImage(readers: Readers, config: Environment, image: string) {
+  if (!fixedTarget(config)) return false;
+  const release = await findRelease(
+    readers,
+    config.orbitApp,
+    (item) =>
+      item.digest === image &&
+      fixedDesignReceipt(config, config.orbitApp, item, decode(item.artifact_json), image),
+  );
+  return release?.digest === image;
 }
 
 export async function readOrbit(
@@ -119,7 +153,9 @@ export async function readOrbit(
     ? record(record(await readers.orbit(["deployments", "get", deploymentId])).deployment)
     : {};
   const releaseId = lane ? revision?.release_id : deployment.release_id;
-  const release = await findRelease(readers, app, releaseId);
+  const release = identifier(releaseId)
+    ? await findRelease(readers, app, (item) => item.id === releaseId)
+    : null;
   const binding = decode(target?.config_json);
   const laneEnvironment = record(revisions.environment);
   const laneExpires = timestamp(laneEnvironment.expires_at);
@@ -161,7 +197,7 @@ export async function readOrbit(
   } else if (
     binding.namespace !== config.namespace ||
     binding.cluster !== config.cluster ||
-    (app === config.orbitApp && httpsOrigin(binding.url) !== (config.orbitTargetUrl ?? config.url))
+    (app === config.orbitApp && !matchesTarget(config, binding.url))
   ) {
     status = layer("drift", "orbit target differs from catalog");
   } else if (lane && (!laneExpires || Date.parse(laneExpires) <= readers.now())) {

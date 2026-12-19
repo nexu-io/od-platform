@@ -14,7 +14,7 @@ import { collect, differences, statusExit } from "./status.ts";
 import { promote } from "./promotion.ts";
 import { readArchive, readRelease } from "./release.ts";
 import { readWorkload } from "./workload.ts";
-import { record } from "./types.ts";
+import { record, rows } from "./types.ts";
 import type { Environment, Readers, Scope } from "./types.ts";
 
 const image = "sha256:" + "a".repeat(64);
@@ -321,6 +321,139 @@ const fixedReceipt = {
 };
 
 describe("environment status", () => {
+  it.each([true, false])(
+    "checks a draining Pod against its own Design receipt (valid %s)",
+    async (valid) => {
+      const base = fakeReaders("test", { paged: true }, fixedConfig);
+      const archiveReads: [string, boolean][] = [];
+      const readers: Readers = {
+        ...base,
+        async orbit(args) {
+          const response = await base.orbit(args);
+          if (args[0] !== "releases" || args[2] !== design.appId || args.includes("offset=0"))
+            return response;
+          return {
+            items: [
+              ...rows(record(response).items),
+              {
+                id: "rel_design",
+                app_id: design.appId,
+                digest: oldImage,
+                source_ref: fixedReceipt.gatewayRef,
+                source_sha: valid ? design.source : "a".repeat(40),
+                build_id: fixedReceipt.gatewayBuild,
+                build_url: fixedReceipt.gatewayBuildUrl,
+                artifact_json: {
+                  ...fixedReceipt.gatewayArtifact,
+                  digest: oldImage,
+                  uri: "ghcr.io/nexu-io/od-platform-gateway@" + oldImage,
+                },
+              },
+            ],
+          };
+        },
+        async kube(c, n, args) {
+          const response = await base.kube(c, n, args);
+          if (args[0] !== "pods") return response;
+          const items = rows(record(response).items);
+          const previous = JSON.parse(JSON.stringify(items[0]).replaceAll(image, oldImage));
+          previous.metadata = {
+            ...previous.metadata,
+            name: "draining",
+            uid: "draining",
+            deletionTimestamp: at,
+          };
+          return { items: [...items, previous] };
+        },
+        async evidence(s, name) {
+          const response = await base.evidence(s, name);
+          if (name !== "runtime") return response;
+          const pods = rows(record(response).pods);
+          return {
+            ...record(response),
+            pods: [...pods, { ...pods[0], uid: "draining", image: oldImage }],
+          };
+        },
+        async archive(c, d, isolated) {
+          archiveReads.push([d, isolated]);
+          return isolated === (d === oldImage) ? base.archive(c, d, isolated) : null;
+        },
+      };
+      const result = await collect(readers, scope(), fixedConfig);
+      expect(archiveReads).toEqual([
+        [image, false],
+        [oldImage, valid],
+      ]);
+      expect(result.evidence?.release.state).toBe(valid ? "matched" : "unavailable");
+      expect(result.state).toBe(valid ? "rolling" : "unavailable");
+    },
+  );
+
+  it("checks the fixed public registry separately from backend coverage", async () => {
+    const catalog = loadCatalog("scripts/env/catalog.json");
+    const settings = { ...fixedConfig, registryScopes: catalog.test!.registryScopes! };
+    const base = fakeReaders("test", fixedReceipt, settings);
+    for (const [names, state] of [
+      [["game", "motion"], "matched"],
+      [["game", "motion", "design"], "matched"],
+      [["motion"], "drift"],
+      [["game", "design"], "drift"],
+      [["motion", "game", "extra"], "drift"],
+      [["motion", "game", "game"], "unavailable"],
+    ] as const) {
+      const readers = {
+        ...base,
+        registry: async () => ({ products: names.map((name) => ({ name })) }),
+      };
+      const result = await collect(readers, scope(), settings);
+      expect(result.evidence?.products.state).toBe(state);
+      expect(result).toMatchObject({
+        coveredApps: state === "matched" ? [...names].toSorted() : [],
+      });
+      expect((await collect(readers, { ...scope(), app: "game" }, settings)).state).toBe(
+        "unconfigured",
+      );
+    }
+  });
+
+  it("recognizes only the exact internal fixed Test service behind the public probe", async () => {
+    const settings = loadCatalog("scripts/env/catalog.json").test!;
+    const base = fakeReaders("test", fixedReceipt, settings);
+    const service = "http://od-platform-gateway.openmotion.svc.cluster.local";
+    for (const url of [service, service + ".other", service + "/admin", "http://" + design.host]) {
+      const readers: Readers = {
+        ...base,
+        async orbit(args) {
+          const response = await base.orbit(args);
+          if (args[0] !== "apps" || args[1] !== "get") return response;
+          return {
+            ...record(response),
+            targets: [
+              {
+                environment_id: "test",
+                config_json: { namespace: settings.namespace, cluster: settings.cluster, url },
+              },
+            ],
+          };
+        },
+      };
+      const result = await collect(readers, scope(), settings);
+      expect(result.evidence?.orbit.state).toBe(url === service ? "matched" : "drift");
+    }
+  });
+
+  it("rejects catalog scopes that omit a backend or repeat a product", () => {
+    using temp = tempDirectory("registry-scope-");
+    const path = join(temp.path, "catalog.json");
+    for (const registryScopes of [[], [["game"]], [["motion", "motion"]], [["motion", null]]]) {
+      writeFileSync(
+        path,
+        JSON.stringify({ schema: 1, environments: { test: { ...config, registryScopes } } }),
+      );
+      expect(() => loadCatalog(path)).toThrow("invalid");
+    }
+  });
+
   it("reads only the isolated archive for the exact fixed Design receipt and blocks promotion", async () => {
     const readers = fakeReaders("test", fixedReceipt, fixedConfig);
     const archive = readers.archive;

@@ -9,6 +9,10 @@
       "argo": "test-od-platform-gateway",
       "gateway": "od-platform-gateway",
       "url": "https://apps-test.powerformer.net",
+      "registryScopes": [
+        ["motion", "game"],
+        ["motion", "game", "design"]
+      ],
       "archive": {
         "bucket": "refly-test-od-gateway-assets-186593931982",
         "region": "us-east-1"
