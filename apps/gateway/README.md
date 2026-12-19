@@ -121,6 +121,12 @@ the same navigation headers for download links. The `game_document_interrupted`
 warning records the reason, socket, phase and retry decision. Completion logs
 describe the final attempt and include total elapsed time across both attempts.
 
+In sm Test passthrough mode, Studio authentication requests can consume one-time
+codes. The gateway matches the case-sensitive `/studio/auth` path segment after
+URI decoding, including `/studio/%61uth/callback`. The original signed request
+target remains unchanged. These requests skip both navigation deadlines and
+the automatic retry. A connection reset can still return 502.
+
 ### Game full-site forwarding diagnostics
 
 On full-site forwards, `http_request_completed` and the fallback `game_forward` log

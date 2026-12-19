@@ -1,4 +1,5 @@
 import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
+import { studioRoot, within } from "../../../registry/studio.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
   Agent as HttpAgent,
@@ -312,8 +313,8 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(studio ? 403 : 400).end();
       return;
     }
-    // Studio auth navigations can redeem one-time codes before sending response headers.
-    const auth = studio && /^\/studio\/auth(?:[/?]|$)/u.test(request.url ?? "");
+    // OpenGame matches decoded path segments, and auth may redeem a code before sending headers.
+    const auth = studio && within(decodeURI(request.url!.split("?", 1)[0]!), studioRoot + "/auth");
     const navigation = !head && !auth && documentNavigation(request, origin);
     const options = {
       path: request.url,
