@@ -342,3 +342,17 @@ rollback available and verify unrelated Test targets at handback.
    answers probes and returns 404 for business paths. Stage step 7 on
    both replicas and verify both documents and their versioned modules
    before switching back. Keep ingress direct on any failed check.
+
+### Studio billing during the Test migration
+
+Studio reads prices directly from the public pricing page. For an upgrade, each
+mounted product accepts an authenticated same-origin JSON POST at its product API
+prefix plus `/account/billing-context`. The gateway sends one request to the
+product's `/motion-api/account/billing-context` and forbids caching.
+
+Only on the sm Test gateway, set `OD_TEST_STUDIO_LEGACY_BILLING` to the
+comma-separated product names that still lack this route (for example,
+`game,motion`). Only a 404 for a listed product can invoke the legacy handoff.
+Remove each product from the list when its endpoint is available. Unset the
+variable when both products support this flow. Permission, identity, service
+and network errors never opt into the legacy path.

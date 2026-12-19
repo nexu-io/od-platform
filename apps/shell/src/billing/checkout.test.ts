@@ -1356,7 +1356,9 @@ it.each([studioGame, studioMotion])(
   "uses the legacy $studio handoff only when the service lacks the route",
   async (app) => {
     const f = studioFixture(app);
-    f.fetcher.mockResolvedValue(new Response("404 Not Found", { status: 404 }));
+    f.fetcher.mockResolvedValue(
+      new Response("404 Not Found", { status: 404, headers: { "x-od-legacy-billing": "1" } }),
+    );
     await f.billing.openCheckout({});
     expect(f.url().pathname).toBe(app.services.auth + "/upgrade-handoff");
     expect(f.url().searchParams.get("expectedAppUserId")).toBe("fixture-user");
@@ -1403,7 +1405,9 @@ it.each(["offline", "timeout", "unreadable", "recheck", "missing-workspace", "no
     if (failure === "not-owner") Object.assign(f.view.account.workspace, { role: "viewer" });
     if (failure === "missing-workspace") {
       Object.assign(f.view, { externalWorkspaceId: undefined });
-      f.fetcher.mockResolvedValue(new Response("404 Not Found", { status: 404 }));
+      f.fetcher.mockResolvedValue(
+        new Response("404 Not Found", { status: 404, headers: { "x-od-legacy-billing": "1" } }),
+      );
     }
     expect(
       await f.billing.openCheckout({}, { name: "game", trackingProduct: "game" }),
@@ -1414,3 +1418,15 @@ it.each(["offline", "timeout", "unreadable", "recheck", "missing-workspace", "no
     expect(f.assign).not.toHaveBeenCalled();
   },
 );
+
+it("keeps subscription actions bound even with a pricing URL and stays in the editor if popups are blocked", async () => {
+  const f = studioFixture(studioGame);
+  f.open.mockReturnValue(null);
+  const result = await f.billing.openCheckout(
+    { url: "/pricing/", hookId: "settings_subscription" },
+    { name: "game", trackingProduct: "game" },
+  );
+  expect(result).toMatchObject({ data: { opened: false } });
+  expect(f.assign).not.toHaveBeenCalled();
+  expect(f.fetcher).toHaveBeenCalledOnce();
+});

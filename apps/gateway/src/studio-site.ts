@@ -440,10 +440,10 @@ export function studioHandler(
       return failure(site.testTarget === "sm" && path.startsWith(studioCoverBase) ? 404 : 400);
     if (path === studioTasks && raw !== path) return failure(404);
     if (path !== new URL(c.req.url).pathname) return failure(400);
-    if (
+    const billingContext =
       path === studioGame.services.product + "/account/billing-context" ||
-      path === studioMotion.services.product + "/account/billing-context"
-    ) {
+      path === studioMotion.services.product + "/account/billing-context";
+    if (billingContext) {
       if (raw !== path || c.req.method !== "POST") return failure(404);
       if (
         !jsonMedia.test(c.req.header("content-type") ?? "") ||
@@ -539,6 +539,15 @@ export function studioHandler(
           : handler
             ? await handler.fetch(request, c.env)
             : failure(503);
+      if (billingContext) {
+        response.headers.delete("x-od-legacy-billing");
+        if (
+          response.status === 404 &&
+          site.testTarget === "sm" &&
+          site.legacyBilling?.includes(target)
+        )
+          response.headers.set("x-od-legacy-billing", "1");
+      }
       if (!asset || !response.ok || response.headers.has("set-cookie"))
         response.headers.set("cache-control", "private, no-store");
       if (asset) response.headers.delete("set-cookie");

@@ -62,11 +62,7 @@ export async function studioCheckout(app: StudioApp, view: SessionView) {
       billingReturnTo,
     }),
   });
-  if (
-    response?.status === 404 &&
-    response.headers.get("content-type")?.split(";")[0] === "text/plain" &&
-    (await response.text().catch(() => "")) === "404 Not Found"
-  ) {
+  if (response?.status === 404 && response.headers.get("x-od-legacy-billing") === "1") {
     const game = app === studioGame.studio;
     if (view.upgradeHandoff === false || !externalWorkspaceId?.trim()) return;
     const params = new URLSearchParams({

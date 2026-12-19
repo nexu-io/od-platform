@@ -405,10 +405,7 @@ export function createBilling(options: Options) {
       };
       if (game && detached && !popup && !guest) {
         game.setPopupBlocked(true);
-        if (options.studio) {
-          location.assign(href);
-          return launched();
-        }
+        if (options.studio) return hostOk({ opened: false });
         if (!options.exitToBilling) return hostOk({ opened: false });
         options.exitToBilling(launched);
         return hostOk({ opened: true });
@@ -432,7 +429,9 @@ export function createBilling(options: Options) {
     if (options.studio) {
       if (
         state === "signed-out" ||
-        (!fromUpgrade && (request.hookId === "header_pricing" || request.url === links.pricing))
+        (!fromUpgrade &&
+          request.hookId === "header_pricing" &&
+          (!request.url || request.url === links.pricing))
       )
         return navigate();
       const owner = billingOwner(snapshot);
@@ -448,7 +447,9 @@ export function createBilling(options: Options) {
       return studioCheckout(studio, snapshot).then(async (href) => {
         if (!href || !current()) return cancelled();
         const aborted = session.abortedReads();
-        const verified = await session.getAccount(true).catch(() => undefined);
+        const verified = await session
+          .getAccount(true)
+          .catch(() => ({ state: "unavailable" as const }));
         if (
           verified?.state !== "signed-in" ||
           session.abortedReads() !== aborted ||

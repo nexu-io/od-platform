@@ -1340,3 +1340,48 @@ it("serves Game source, downloads and covers through the active shared site", as
     files.length + files.filter(([, , dest]) => dest !== "image").length,
   );
 });
+
+it.each([undefined, "game", "motion"])(
+  "allows the sm legacy billing signal only for the configured product (%s)",
+  async (value) => {
+    vi.stubEnv("OD_TEST_STUDIO_LEGACY_BILLING", value);
+    using dir = tempDirectory("sm-billing-");
+    using site = await smStudioAuth(dir.path);
+    const path = studioGame.services.product + "/account/billing-context";
+    const { authorization: _authorization, ...headers } = site.headers(path);
+    site.send
+      .mockResolvedValueOnce(
+        Response.json({ ...verified, user: { ...verified.user, id: "local" } }),
+      )
+      .mockResolvedValueOnce(
+        new Response("404 Not Found", { status: 404, headers: { "x-od-legacy-billing": "1" } }),
+      );
+    const request = site.start(
+      path,
+      {
+        ...headers,
+        "content-type": "application/json",
+        "x-od-game-user": "local",
+        "x-od-game-workspace": "active",
+      },
+      "POST",
+    );
+    const received = once(request, "response");
+    const body = JSON.stringify({
+      expectedAppUserId: verified.user.appUserId,
+      expectedWorkspaceId: "active",
+      billingReturnTo: studioPreview + studioGame.home,
+    });
+    request.end(body);
+    const [reply] = (await received) as [IncomingMessage];
+    reply.resume();
+    expect(reply.statusCode).toBe(404);
+    expect(reply.headers["x-od-legacy-billing"]).toBe(
+      value === studioGame.studio ? "1" : undefined,
+    );
+    const upstream = site.send.mock.lastCall![0];
+    expect(upstream.url).toBe(targets.sm.service + "/motion-api/account/billing-context");
+    expect(upstream.headers.get("x-od-public-origin")).toBe(studioPreview);
+    expect(await upstream.text()).toBe(body);
+  },
+);
