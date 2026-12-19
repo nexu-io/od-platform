@@ -12,6 +12,7 @@ import { production as delivery } from "../../registry/production-release.ts";
 import type { GatewayOptions } from "../../apps/gateway/src/app.ts";
 import { readHttpTimeouts, readProductionSite } from "../../apps/gateway/src/env.ts";
 import { siteMount } from "../../apps/gateway/src/production-route.ts";
+import { GatewayMetrics } from "../../apps/gateway/src/gateway-metrics.ts";
 import { gameFullSite } from "../../apps/gateway/src/game-full-site.ts";
 import { productionRequestListener } from "../../apps/gateway/src/production-site.ts";
 
@@ -102,7 +103,8 @@ export async function productionFixture(
   let draining = false;
   const isDraining = () => draining;
   const mount = siteMount(production);
-  const site = gameFullSite({ production, upstream: original.address, mount }, isDraining);
+  const metrics = new GatewayMetrics();
+  const site = gameFullSite({ production, upstream: original.address, mount }, isDraining, metrics);
   const dispatch = productionRequestListener({ ...options, isDraining }, production, false);
   const gateway = createServer(readHttpTimeouts(), (req, res) => {
     if (!site.handle(req, res)) return dispatch(req, res);
@@ -111,6 +113,7 @@ export async function productionFixture(
   const address = await listen(gateway);
   return {
     ...siteClient(address, new URL(mount.exitOrigin).host),
+    metrics,
     upstreamServer: original.server,
     drain() {
       draining = true;

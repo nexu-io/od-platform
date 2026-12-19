@@ -130,9 +130,19 @@ export class GatewayMetrics {
   private operations = new Map<string, HistogramValue>();
   private duration = new Map<string, HistogramValue>();
   private flagDuration = new Map<"admission" | "evaluation", HistogramValue>();
+  private slowDocuments = new Counters();
+  private retryDelay: HistogramValue = { count: 0, sum: 0, hits: buckets.map(() => 0) };
   private drill = new Counters();
   private drillDuration: HistogramValue = { count: 0, sum: 0, hits: buckets.map(() => 0) };
   private drillLastWrite = 0;
+
+  slowGameDocument(reused: boolean) {
+    this.slowDocuments.add(`${serviceLabel},upstream_socket="${reused ? "reused" : "new"}"`);
+  }
+
+  gameDocumentRetry(durationMs: number) {
+    observeHistogram(this.retryDelay, durationMs);
+  }
 
   featureTiming(phase: "admission" | "evaluation", durationMs: number) {
     let value = this.flagDuration.get(phase);
@@ -228,6 +238,16 @@ export class GatewayMetrics {
       rows.push(`# TYPE ${flagName} histogram`);
       for (const [phase, value] of this.flagDuration)
         rows.push(...renderHistogram(flagName, `${serviceLabel},phase="${phase}"`, value));
+    }
+    const slowName = "od_game_document_slow_headers_total";
+    const slow = this.slowDocuments.render(slowName);
+    if (slow.length) rows.push(`# TYPE ${slowName} counter`, ...slow);
+    if (this.retryDelay.count) {
+      const retryName = "od_game_document_retry_delay_seconds";
+      rows.push(
+        `# TYPE ${retryName} histogram`,
+        ...renderHistogram(retryName, serviceLabel, this.retryDelay),
+      );
     }
     const drill = this.drill.render("od_traffic_drill_records_total");
     if (drill.length) rows.push("# TYPE od_traffic_drill_records_total counter", ...drill);

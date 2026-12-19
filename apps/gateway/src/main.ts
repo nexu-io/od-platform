@@ -266,8 +266,8 @@ const metricsServer =
     : undefined;
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const site = productionSite
-  ? productionListener(productionSite, () => draining)
-  : fullSite && gameFullSite(fullSite, () => draining);
+  ? productionListener(productionSite, () => draining, metrics)
+  : fullSite && gameFullSite(fullSite, () => draining, metrics);
 const server = createServer(httpTimeouts, (request, response) => {
   if (observationEnv)
     observeRequest(
