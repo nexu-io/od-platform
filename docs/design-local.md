@@ -34,6 +34,8 @@ docker pull postgres:16
 
 ## 三产品联调
 
+本地 `/motion` 挂载独立 `openmotion` 检出的前端。首发生产和常规测试站的网关只挂 Game，`/motion` 由 Game 内置的 Motion 工作室承载。两者版本不同，不能用本地编辑器的表现判断首发站点是否通过验收。
+
 在上述两仓的父目录中，用 Node.js 26 准备两个可信的产品检出。Game 的浏览器依赖安装脚本需要干净目录，已有独立开发环境时请另用工作树。Motion 需要完整的 Git 检出以生成本地调试信息。
 
 ```sh
@@ -98,9 +100,11 @@ await fetch("/api/design/api/analytics/config", {
 
 ### 验证共享左侧栏和 Motion
 
-仅用 #377 时壳显示顶栏。验证共享左侧栏需先使用已同时包含侧栏和 #377 的平台检出，重新运行 `pnpm build` 并重启上面的命令。在 `/__od/registry` 检查 `sidebar.items.designStudio` 指向 `/design`。桌面宽度下确认设计工作室高亮，收起后刷新仍保持收起。将视口调到 390px，确认抽屉可开关，关闭后可以继续编辑，产品内没有第二套全局导航。
+用上述命令打开 `/design`，检查 `/__od/registry` 的 `sidebar.frames` 包含 `design` 和 `motion`。在桌面确认设计工作室高亮，收起后主内容占满窗口，刷新后保持收起。将视口调到 390px，打开抽屉，按 Esc 关闭后确认可以继续编辑。
 
-只启动 Design 时，本地 Motion 替身只提供会话和账户摘要。网关通过 `/auth/me` 复核身份，再签名请求 Design。没有注册 Motion 或 Game 前端时，侧栏只显示设计入口。验证 Motion 请看账户摘要和挂载会话，无需启动 Motion 编辑器。
+`pnpm tools-dev run platform` 的 Motion 会话替身只提供身份和账户摘要。`/__od/dev/products.json` 仅列出 Vite 开发入口。三产品模式中，Game 和 Motion 由壳加载本地构建包。确认 Motion 挂载时，打开 `/motion/explore`，检查 Motion 工作室高亮。挂载的工作室使用站内导航，未挂载的工作室和其他 Apps 入口会离开本地站点。只做本地验证时检查链接地址即可。不要点击外站链接或在外站输入本地调试数据。
+
+要恢复原顶栏，给 `odDevShell` 传 `sidebar: false` 并重启开发服务器。默认值、外链和会话边界见[侧栏说明](sidebar.md#local-development)。
 
 ## 调试本地 cloud-api
 

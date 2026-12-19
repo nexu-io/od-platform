@@ -149,6 +149,10 @@ test("routes Motion separately and signs only the mounted Design request with th
   expect(await (await fetch(origin + "/__od/registry")).json()).toMatchObject({
     products: [{ name: "design", features: designOptions.features }, { name: "motion" }],
     services: designOptions.services,
+    sidebar: {
+      frames: ["design", "motion"],
+      items: { designStudio: "/design", motionStudio: "/motion" },
+    },
   });
   for (const route of ["/auth/me", motionApiPrefix + "/account/summary?refresh=true"]) {
     const response = await fetch(origin + route, { headers });
@@ -231,6 +235,34 @@ test("checks the local binding, mounted service, key and active signing window b
   expect(() => createDevGatewayMiddleware(options)).toThrow(/createLocalDesignKey/);
 });
 
+const custom = { frames: ["design"], items: { designStudio: "/design" } };
+const defaults = expect.objectContaining({
+  frames: ["design", "motion"],
+  appsLinks: true,
+  tasks: true,
+});
+test.each([
+  ["design", undefined, defaults],
+  ["motion", undefined, defaults],
+  ["game", undefined, undefined],
+  ["design", false, undefined],
+  ["motion", false, undefined],
+  ["design", custom, custom],
+] as const)(
+  "serves the expected sidebar for local %s with option %j",
+  async (product, sidebar, expected) => {
+    const middleware = createDevGatewayMiddleware({
+      product,
+      ...(sidebar !== undefined && { sidebar }),
+    });
+    await using server = await serve((req, res) =>
+      middleware(req, res, () => res.writeHead(418).end()),
+    );
+    const response = await fetch(server.origin + "/__od/registry");
+    expect(await response.json()).toEqual({ products: [{ name: product }], sidebar: expected });
+  },
+);
+
 test("local studios share the disposable account and keep private project reads behind it", async () => {
   using key = createLocalDesignKey();
   let middleware: ReturnType<typeof createDevGatewayMiddleware>;
@@ -255,6 +287,7 @@ test("local studios share the disposable account and keep private project reads 
   });
   const registry = await (await fetch(origin + "/__od/registry")).json();
   expect(registry).toMatchObject({
+    sidebar: defaults,
     products: [
       { name: "design", features: designOptions.features },
       { name: "motion", features: { diskless: true } },

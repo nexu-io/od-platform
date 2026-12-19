@@ -9,7 +9,7 @@ function localStudioEnv(stage: string): NodeJS.ProcessEnv {
   const { PATH, VITE_OD_DEV_RUNTIME } = devRuntimeShellEnv();
   return {
     PATH,
-    TMPDIR: tmpdir(),
+    TMPDIR: resolve(tmpdir()),
     OD_COMPOSE: join(stage, "products.json"),
     OD_SYMBOLS_DIR: join(stage, "symbols"),
     VITE_OD_DEV_RUNTIME,
@@ -20,7 +20,7 @@ export async function buildLocalStudios(
   parent: string,
   signal: AbortSignal,
 ): Promise<{ shellDir: string; dispose(): void }> {
-  const stage = await mkdtemp(join(tmpdir(), "od-studios-"));
+  const stage = await mkdtemp(resolve(tmpdir(), "od-studios-"));
   const dispose = () => {
     rmSync(stage, { recursive: true, force: true });
     process.off("exit", dispose);
