@@ -76,6 +76,28 @@ it("only allows a main dispatch to smoke and archive the verified digest before 
   expect(workflow(archive)).toContain("readback=--read-back");
 });
 
+it("defaults to workflow checks and passes the explicit mode only to registration", () => {
+  const { on, jobs } = parse(text);
+  expect(on.workflow_dispatch.inputs.management_checks).toMatchObject({
+    type: "choice",
+    required: true,
+    default: "workflow",
+    options: ["workflow", "operator"],
+  });
+  const step = jobs.register.steps.at(-1);
+  expect(step.env.MANAGEMENT_CHECKS).toBe("${{ inputs.management_checks }}");
+  expect(step.env.ORBIT_HOST_READER).toBe(
+    "${{ inputs.management_checks == 'workflow' && secrets.ORBIT_HOST_READER || '' }}",
+  );
+  expect(step.env.ORBIT_HOST_SPONSOR).toBe(
+    "${{ inputs.management_checks == 'workflow' && vars.ORBIT_HOST_SPONSOR || '' }}",
+  );
+  expect(step.run).toContain('"$SMOKED" "$MANAGEMENT_CHECKS" >> "$GITHUB_STEP_SUMMARY"');
+  expect(JSON.stringify([jobs.verify, jobs.smoke, jobs.archive])).not.toContain(
+    "management_checks",
+  );
+});
+
 it("runs a case-sensitive main guard before checkout and login", () => {
   const { verify, smoke } = parse(text).jobs;
   const [guard, checkout, login] = verify.steps;
@@ -180,6 +202,30 @@ function fixture(app = gateway) {
   };
 }
 
+const buildOnly = { ...access, reader: "", sponsor: "" };
+const registrationUrl = "https://orbit.powerformer.com/api/automation/v1/releases";
+
+function expectedWrites(app: string) {
+  return [
+    {
+      url: registrationUrl,
+      headers: {
+        Authorization: "Bearer build",
+        "Idempotency-Key": buildId + ":" + app,
+        "Content-Type": "application/json",
+      },
+      body: {
+        appId: app,
+        sourceRef: "refs/heads/main",
+        sourceSha: source,
+        buildId,
+        buildUrl,
+        artifact,
+      },
+    },
+  ];
+}
+
 it.each([gateway, cover])(
   "registers only %s with the original build identity and app key",
   async (app) => {
@@ -193,26 +239,109 @@ it.each([gateway, cover])(
         `https://orbit.powerformer.net/api/v1/deployments?appId=${id}&limit=100&offset=0`,
       ]),
     );
-    expect(test.writes).toEqual([
-      {
-        url: "https://orbit.powerformer.com/api/automation/v1/releases",
-        headers: {
-          Authorization: "Bearer build",
-          "Idempotency-Key": buildId + ":" + app,
-          "Content-Type": "application/json",
-        },
-        body: {
-          appId: app,
-          sourceRef: "refs/heads/main",
-          sourceSha: source,
-          buildId,
-          buildUrl,
-          artifact,
-        },
-      },
-    ]);
+    expect(test.writes).toEqual(expectedWrites(app));
   },
 );
+
+it.each([gateway, cover])(
+  "operator posts once for %s without a management reader and marks the receipt",
+  async (app) => {
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    using summary = vi.spyOn(console, "log").mockImplementation(() => {});
+    const args = [...fixture(app).args, "operator"];
+    reply.mockReset().mockReturnValueOnce(response(201, JSON.stringify(row(app))));
+    await expect(registerProductionHost(args, buildOnly)).resolves.toBe("rel_42");
+    expect(reply.mock.calls).toEqual([["POST", registrationUrl]]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /^::warning::management_checks=operator.*internal network before and after registration.*freeze in place/,
+      ),
+    );
+    expect(warn).toHaveBeenCalledBefore(reply);
+    expect(summary).toHaveBeenCalledExactlyOnceWith("management_checks=operator");
+    expect(reply).toHaveBeenCalledBefore(summary);
+  },
+);
+
+it("keeps the original build identity and destination key with operator checks", async () => {
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  using summary = vi.spyOn(console, "log").mockImplementation(() => {});
+  const test = fixture(cover);
+  test.args.push("operator");
+  await expect(test.run()).resolves.toBe("rel_42");
+  expect(test.writes).toEqual(expectedWrites(cover));
+  expect(warn).toHaveBeenCalledOnce();
+  expect(summary).toHaveBeenCalledOnce();
+});
+
+it.each([
+  new Error("disconnected before headers"),
+  response(201, "unreadable"),
+  response(403, '{"code":"denied"}'),
+])("operator stops on an uncertain POST without retrying or issuing a receipt", async (failure) => {
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  using summary = vi.spyOn(console, "log").mockImplementation(() => {});
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  reply.mockReset().mockReturnValueOnce(failure);
+  await expect(
+    registerProductionHost([...fixture().args, "operator"], buildOnly),
+  ).rejects.toStrictEqual(new Error(unknownOutcome(gateway)));
+  expect(reply.mock.calls).toEqual([["POST", registrationUrl]]);
+  expect(warn).toHaveBeenCalledOnce();
+  expect(error).toHaveBeenLastCalledWith("::error::" + unknownOutcome(gateway));
+  expect(summary).not.toHaveBeenCalled();
+});
+
+it("operator still rejects a conflicting release response", async () => {
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  using summary = vi.spyOn(console, "log").mockImplementation(() => {});
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  reply.mockReset().mockReturnValueOnce(response(201, JSON.stringify(row(cover))));
+  await expect(registerProductionHost([...fixture().args, "operator"], buildOnly)).rejects.toThrow(
+    "Conflicting Orbit release receipt",
+  );
+  expect(reply.mock.calls).toEqual([["POST", registrationUrl]]);
+  expect(warn).toHaveBeenCalledOnce();
+  expect(error).toHaveBeenCalledWith(expect.stringMatching(/^::error::STOP/));
+  expect(summary).not.toHaveBeenCalled();
+});
+
+it("rejects unknown modes, missing credentials and mismatched operator evidence before any request", async () => {
+  reply.mockReset();
+  const { args } = fixture();
+  for (const mode of ["Operator", "invalid", ""]) {
+    await expect(registerProductionHost([...args, mode], access)).rejects.toThrow(
+      "management_checks",
+    );
+  }
+  await expect(registerProductionHost(args, buildOnly)).rejects.toThrow("sponsored reader");
+  await expect(registerProductionHost([...args, "workflow"], buildOnly)).rejects.toThrow(
+    "sponsored reader",
+  );
+  await expect(
+    registerProductionHost([...args, "operator"], { ...buildOnly, build: "" }),
+  ).rejects.toThrow("build token");
+  for (const index of [3, 4, 5, 6]) {
+    await expect(
+      registerProductionHost([...args.with(index, "wrong"), "operator"], buildOnly),
+    ).rejects.toThrow("Invalid production host");
+  }
+  expect(reply).not.toHaveBeenCalled();
+});
+
+it("never falls back to operator when the workflow reader gets a 403", async () => {
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  reply
+    .mockReset()
+    .mockReturnValueOnce(response(403, "<html>blocked</html>", { "content-type": "text/html" }));
+  await expect(registerProductionHost([...fixture().args, "workflow"], access)).rejects.toThrow(
+    "HTTP 403",
+  );
+  expect(reply.mock.calls.map(([method]) => method)).toEqual(["GET"]);
+  expect(error).toHaveBeenCalledOnce();
+  expect(warn).not.toHaveBeenCalled();
+});
 
 it("reuses an exact receipt after the first page without posting", async () => {
   const test = fixture();

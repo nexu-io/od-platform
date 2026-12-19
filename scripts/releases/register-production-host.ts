@@ -74,7 +74,7 @@ function responseFailure(
     if (
       typeof value === "string" &&
       pattern.test(value) &&
-      !Object.values(access).some((secret) => value.includes(secret))
+      !Object.values(access).some((secret) => secret && value.includes(secret))
     )
       return value;
   }
@@ -130,7 +130,19 @@ export async function registerProductionHost(
   access: OrbitAccess,
   request = orbitRequest.bind(null, access),
 ) {
-  const [sourceSha, run, attempt, appId, digest, archived, smoked] = args;
+  const [sourceSha, run, attempt, appId, digest, archived, smoked, managementChecks = "workflow"] =
+    args;
+  if (managementChecks !== "workflow" && managementChecks !== "operator")
+    throw new Error("Invalid management_checks mode");
+  const operator = managementChecks === "operator";
+  if (
+    !access.build ||
+    access.reader === access.build ||
+    (!operator && (!access.reader || !access.sponsor))
+  )
+    throw new Error(
+      "Expected a destination build token and a separate sponsored reader for workflow checks",
+    );
   if (
     !sourceSha ||
     !/^[a-f0-9]{40}$/.test(sourceSha) ||
@@ -226,13 +238,19 @@ export async function registerProductionHost(
     }
   }
 
-  let found: string | undefined;
-  for (const app of apps) {
-    const match = await existing(app);
-    if (app === appId) found = match;
+  if (operator) {
+    console.warn(
+      "::warning::management_checks=operator. The operator must check both apps on the internal network before and after registration. Keep the configuration freeze in place until all checks are complete.",
+    );
+  } else {
+    let found: string | undefined;
+    for (const app of apps) {
+      const match = await existing(app);
+      if (app === appId) found = match;
+    }
+    for (const app of apps) await verifyTargets(app);
+    if (found) return found;
   }
-  for (const app of apps) await verifyTargets(app);
-  if (found) return found;
   let result;
   try {
     result = await request("https://orbit.powerformer.com/api/automation/v1/releases", {
@@ -249,17 +267,19 @@ export async function registerProductionHost(
     );
   }
   const checks: string[] = [];
-  for (const app of apps) {
-    try {
-      await verifyTargets(app);
-    } catch {
-      checks.push(`Cannot confirm autoDeploy off for all targets of ${app}`);
-    }
-    try {
-      const deployment = await checkDeployments(app, result.id);
-      if (deployment) checks.push(deployment);
-    } catch {
-      checks.push(`Cannot verify deployments for ${app}`);
+  if (!operator) {
+    for (const app of apps) {
+      try {
+        await verifyTargets(app);
+      } catch {
+        checks.push(`Cannot confirm autoDeploy off for all targets of ${app}`);
+      }
+      try {
+        const deployment = await checkDeployments(app, result.id);
+        if (deployment) checks.push(deployment);
+      } catch {
+        checks.push(`Cannot verify deployments for ${app}`);
+      }
     }
   }
   let release: string | undefined;
@@ -274,14 +294,13 @@ export async function registerProductionHost(
       `STOP after registration POST for ${appId} (${release ?? buildId}). ${failures}. Inspect Orbit before retrying.`,
     );
   }
+  if (operator) console.log("management_checks=operator");
   return release;
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const [reader, sponsor, build] = readFileSync(0, "utf8").split("\0");
-  if (!reader || !sponsor || !build || reader === build)
-    throw new Error("Expected a sponsored Orbit reader and a separate destination build token");
+  const [reader = "", sponsor = "", build = ""] = readFileSync(0, "utf8").split("\0");
   const id = await registerProductionHost(args, { reader, sponsor, build });
   console.log(
     `Orbit release ${id} for ${args[3]} at ${args[4]} from ${repo}:${args[1]}.${args[2]}`,
