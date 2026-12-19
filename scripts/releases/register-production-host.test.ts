@@ -111,10 +111,11 @@ function fixture(app = gateway) {
   const writes: unknown[] = [];
   const result = row(app);
   const args = [source, "42", "2", app, digest, digest, digest];
-  const run = () =>
+  const run = (postError?: Error) =>
     registerProductionHost(args, access, async (url, init) => {
       if (init.body) {
         writes.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+        if (postError) throw postError;
         return result;
       }
       expect(init.headers).toEqual({
@@ -267,6 +268,20 @@ it.each([3, 4, 5, 6])(
     expect(test.writes).toEqual([]);
   },
 );
+
+it.each([
+  new DOMException("Request timed out", "TimeoutError"),
+  new SyntaxError("Unreadable response body"),
+])("requires read-only reconciliation after a POST $name", async (failure) => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const test = fixture(cover);
+  await expect(test.run(failure)).rejects.toThrow("Registration outcome unknown");
+  expect(error).toHaveBeenCalledExactlyOnceWith(
+    `::error::STOP. Registration outcome unknown for ${cover}, build ${buildId}, digest ${digest}. Use read-only Orbit access to check whether the release exists before deciding whether to retry.`,
+  );
+  expect(test.writes).toHaveLength(1);
+  expect(test.reads).toEqual([]);
+});
 
 it("rechecks targets and deployments even when the POST receipt conflicts", async () => {
   using error = vi.spyOn(console, "error").mockImplementation(() => {});

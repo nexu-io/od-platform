@@ -202,16 +202,21 @@ cannot confirm the freeze, stop.
    on `main` for one destination. Supply the reviewed main SHA, original production
    build run ID and attempt, and the pulled digest. Keep those inputs identical
    across destinations. Test and Prod share one gateway release.
-3. Record the release ID. Immediately after creating a release, the workflow
-   rechecks all targets and scans both deployment histories for that ID. A
+3. Record the release ID. Once Orbit returns a readable registration receipt,
+   the workflow rechecks all targets and scans both deployment histories for that ID. A
    deployment can appear later. Before lifting the freeze, check Orbit again
    for any pending or started deployment and confirm all targets still show
    `off`. Test verification and production approval remain separate steps.
 
 If a check fails or the write outcome is uncertain, **stop and alert the release
-owner**. A failed run can leave a registered release or an active deployment.
-Inspect Orbit using the application, build ID and digest before any retry. Do
-not initiate a rollback or promotion without separate approval.
+owner**. Orbit may have created the release even if the POST timed out or the
+workflow could not parse the response. In that case the automated checks
+after the POST did not run. Keep the freeze in place and use read-only Orbit
+access to look up the application ID, build ID and digest from the error.
+If the release exists, record its ID and check both applications' targets and
+deployments. If the outcome remains unclear or the records conflict, stop.
+Consider a retry only after confirming the release is absent and all targets
+remain off. Do not initiate a rollback or promotion without separate approval.
 
 ### Coalescing main image publications
 
