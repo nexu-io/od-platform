@@ -97,12 +97,14 @@ export async function matchesCloudAccount(appUserId: string | undefined, signal:
 export async function logoutStudio(
   raw: string | undefined,
   storage: ShellStorage,
+  shared: boolean,
   signal: AbortSignal,
 ) {
   const expectedAppUserId = raw && parseOwner(raw).appUserId;
   if (!expectedAppUserId) return null;
   try {
-    const previous = storage.get(targetKey, "session");
+    const area = shared ? "local" : "session";
+    const previous = storage.get(targetKey, area);
     const current = (await accountRequest("resolve", signal))?.current;
     if (
       signal.aborted ||
@@ -123,7 +125,7 @@ export async function logoutStudio(
     };
     const pinned = JSON.stringify(target);
     if (previous && previous !== pinned && current) return null;
-    if (!previous) storage.set(targetKey, pinned, "session");
+    if (!previous) storage.set(targetKey, pinned, area);
     let failed = false;
     for (const app of [studioGame, studioMotion]) {
       if (signal.aborted) return null;
@@ -147,7 +149,7 @@ export async function logoutStudio(
       signal.aborted
     )
       return null;
-    storage.remove(targetKey, "session");
+    if (!shared) storage.remove(targetKey, area);
     return Response.json({ ok: true });
   } catch {
     // fail-open: the caller retains the logout lock and offers a manual retry.
@@ -155,6 +157,6 @@ export async function logoutStudio(
   }
 }
 
-export function clearLogoutTarget(storage: ShellStorage) {
-  storage.remove(targetKey, "session");
+export function clearLogoutTarget(storage: ShellStorage, shared = false) {
+  storage.remove(targetKey, shared ? "local" : "session");
 }

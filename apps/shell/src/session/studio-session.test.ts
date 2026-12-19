@@ -1430,3 +1430,34 @@ it("holds a still-valid product session after logout starts and checks the switc
   f.user("bob");
   expect((await deliver("changed")).user?.id).toBe("bob");
 });
+
+it("keeps the original AMR target on a Motion retry in another tab", async () => {
+  const local = memoryStore();
+  const f = fixture(studioMotion, true, persistence(local));
+  f.user("alice");
+  const first = f.open();
+  await first.getAccount();
+  f.fail("/logout");
+  f.cloud.mockResolvedValueOnce(Response.json({ current: alice }));
+  await first.signOut();
+  first.dispose();
+  const other = fixture(studioMotion, true, persistence(local));
+  other.user("alice");
+  const second = other.open();
+  await second.getAccount();
+  expect(second.snapshot().pair).toBe("logout_pending");
+  other.cloud.mockResolvedValueOnce(Response.json({ current: { ...alice, sessionId: "new" } }));
+  await second.signOut();
+  expect(other.cloud).toHaveBeenCalledTimes(1);
+  expect(other.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+});
+
+it("upgrades a verified legacy Game lock before retrying", async () => {
+  const f = fixture();
+  f.storage.set("auth.studio-game-logout", "alice", "session");
+  f.user("alice");
+  const session = f.open();
+  await session.getAccount();
+  await session.signOut();
+  expect(session.snapshot().account.state).toBe("signed-out");
+});

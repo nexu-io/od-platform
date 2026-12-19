@@ -8,6 +8,7 @@ import {
 import { readResponse, requestService } from "../service.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import {
+  logoutOwner as encodeOwner,
   reviewStudioLogout,
   matchesCloudAccount,
   logoutStudio,
@@ -53,7 +54,11 @@ export function studioSession(
   async function reviewLogout(summary: SessionSummary, signal: AbortSignal) {
     if (!logoutOwner && !motionPending?.()) {
       if (!cloudChange || summary.account.state !== "signed-in") return;
-      if (cloudChange === "changed" && (await matchesCloudAccount(summary.appUserId, signal))) {
+      if (cloudChange === "signing_out") cloudChange = "changed";
+      else if (
+        cloudChange === "changed" &&
+        (await matchesCloudAccount(summary.appUserId, signal))
+      ) {
         if (!signal.aborted) cloudChange = undefined;
         return;
       }
@@ -73,6 +78,12 @@ export function studioSession(
       clearLogoutTarget(storage);
       return;
     }
+    if (
+      status === "logout_pending" &&
+      logoutOwner === summary.account.user?.id &&
+      summary.appUserId
+    )
+      setLogoutOwner(encodeOwner(summary) ?? logoutOwner);
     if (status !== "unavailable" && status !== "logout_pending") return;
     const unavailable = status === "unavailable";
     return {
@@ -289,7 +300,7 @@ export function studioSession(
       operation = new AbortController();
       try {
         storage.set(key, "1");
-        if (!retry) clearLogoutTarget(storage);
+        if (!retry) clearLogoutTarget(storage, app === studioMotion.studio);
         const notify = cloud?.postMessage.bind(cloud);
         notify?.({ type: "signing_out" });
       } catch {
@@ -298,7 +309,9 @@ export function studioSession(
       if (app === studioGame.studio && !logoutOwner && owner) setLogoutOwner(owner);
     },
     logout: (owner?: string) =>
-      operation ? logoutStudio(logoutOwner ?? owner, storage, operation.signal) : null,
+      operation
+        ? logoutStudio(logoutOwner ?? owner, storage, app === studioMotion.studio, operation.signal)
+        : null,
     logoutPending: () => Boolean(operation || logoutOwner || motionPending?.()),
     endLogout() {
       const interrupted = operation?.signal.aborted;
@@ -309,6 +322,7 @@ export function studioSession(
     logoutInterrupted: () => operation?.signal.aborted,
     confirmLogout() {
       if (logoutOwner) setLogoutOwner(null);
+      if (app === studioMotion.studio) clearLogoutTarget(storage, true);
     },
     reviewLogout,
     returnTo,
