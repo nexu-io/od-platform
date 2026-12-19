@@ -57,6 +57,15 @@ jobs:
     outputs:
       digest: ${{ steps.verify.outputs.digest }}
     steps:
+      - name: Require the exact main branch and workflow before checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != refs/heads/main ] ||
+             [ "$GITHUB_WORKFLOW_REF" != nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main ]; then
+            echo "::error::Expected the registration workflow on refs/heads/main."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -187,6 +187,32 @@ Only a fresh successful archive output of the exact pinned image permits
 registration; its original source and build identities are retained.
 [Gateway image workflow](../.github/workflows/publish-gateway-image.yml)
 
+### Registering a signed production host
+
+Orbit cannot condition release creation on the current target settings. **The
+operator must confirm and record a configuration freeze for both applications
+before dispatch.** Keep the freeze through the final deployment check. If you
+cannot confirm the freeze, stop.
+
+1. Confirm `autoDeploy` is explicitly `off` on the gateway's Test and Prod targets
+   and on Cover's only target, Test. Pause concurrent registrations. The
+   `orbit-test` reader must be able to list targets, releases and deployments
+   for both applications.
+2. Run [Register production gateway host](../.github/workflows/register-production-host.yml)
+   on `main` for one destination. Supply the reviewed main SHA, original production
+   build run ID and attempt, and the pulled digest. Keep those inputs identical
+   across destinations. Test and Prod share one gateway release.
+3. Record the release ID. Immediately after creating a release, the workflow
+   rechecks all targets and scans both deployment histories for that ID. A
+   deployment can appear later. Before lifting the freeze, check Orbit again
+   for any pending or started deployment and confirm all targets still show
+   `off`. Test verification and production approval remain separate steps.
+
+If a check fails or the write outcome is uncertain, **stop and alert the release
+owner**. A failed run can leave a registered release or an active deployment.
+Inspect Orbit using the application, build ID and digest before any retry. Do
+not initiate a rollback or promotion without separate approval.
+
 ### Coalescing main image publications
 
 Main runs (including main dispatches) share a workflow-level concurrency group

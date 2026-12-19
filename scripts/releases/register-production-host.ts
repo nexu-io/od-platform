@@ -78,7 +78,7 @@ export async function registerProductionHost(
   const sourceRef = "refs/heads/main";
   const artifact = { kind: "container", digest, uri: `ghcr.io/${repo}-gateway@${digest}` };
   const read = (path: string) =>
-    request("https://orbit.powerformer.net/api/v1/apps/" + path, {
+    request("https://orbit.powerformer.net/api/v1/" + path, {
       headers: {
         "X-Jarvis-Agent-Token": access.reader,
         "X-Jarvis-Sponsor": access.sponsor,
@@ -106,33 +106,54 @@ export async function registerProductionHost(
     return row.id;
   }
 
-  async function existing(app: string) {
-    let match: string | undefined;
+  async function* history(app: string, kind: "releases" | "deployments") {
+    const path = kind === "releases" ? `apps/${app}/releases?` : `deployments?appId=${app}&`;
     const seen = new Set<string>();
     for (let offset = 0; ; offset += 100) {
-      const { items } = await read(`${app}/releases?limit=100&offset=${offset}`);
-      if (!Array.isArray(items) || items.length > 100) throw new Error("Invalid release page");
+      const { items } = await read(`${path}limit=100&offset=${offset}`);
+      if (!Array.isArray(items) || items.length > 100) throw new Error(`Invalid ${kind} page`);
       for (const row of items) {
         if (
           !isRecord(row) ||
           row.app_id !== app ||
           typeof row.id !== "string" ||
-          seen.has(row.id) ||
-          typeof row.build_id !== "string" ||
-          typeof row.digest !== "string"
+          !row.id ||
+          seen.has(row.id)
         )
-          throw new Error("Invalid or unstable release history");
+          throw new Error(`Invalid or unstable ${kind} history`);
         seen.add(row.id);
-        if (row.build_id !== buildId && row.digest !== digest) continue;
-        if (match) throw new Error("Duplicate Orbit release");
-        match = receipt(row, app);
+        yield row;
       }
-      if (items.length < 100) return match;
+      if (items.length < 100) return;
+    }
+  }
+
+  async function existing(app: string) {
+    let match: string | undefined;
+    for await (const row of history(app, "releases")) {
+      if (typeof row.build_id !== "string" || typeof row.digest !== "string")
+        throw new Error("Invalid release history");
+      if (row.build_id !== buildId && row.digest !== digest) continue;
+      if (match) throw new Error("Duplicate Orbit release");
+      match = receipt(row, app);
+    }
+    return match;
+  }
+
+  async function verifyTargets(app: string) {
+    checkTargets(await read(`apps/${app}`), app);
+  }
+
+  async function checkDeployments(app: string, release: unknown) {
+    for await (const row of history(app, "deployments")) {
+      if (typeof row.release_id !== "string" || !row.release_id)
+        throw new Error("Missing deployment release ID");
+      if (row.release_id === release) return `Unexpected deployment for ${app}`;
     }
   }
 
   const matches = await Promise.all(apps.map(existing));
-  await Promise.all(apps.map(async (app) => checkTargets(await read(app), app)));
+  await Promise.all(apps.map(verifyTargets));
   const found = matches[apps.indexOf(appId)];
   if (found) return found;
   const result = await request("https://orbit.powerformer.com/api/automation/v1/releases", {
@@ -143,7 +164,25 @@ export async function registerProductionHost(
     },
     body: JSON.stringify({ appId, sourceRef, sourceSha, buildId, buildUrl, artifact }),
   });
-  return receipt(result, appId);
+  const checks = await Promise.all(
+    apps.flatMap((app) => [
+      verifyTargets(app).catch(() => `Cannot confirm autoDeploy off for all targets of ${app}`),
+      checkDeployments(app, result.id).catch(() => `Cannot verify deployments for ${app}`),
+    ]),
+  );
+  let release: string | undefined;
+  try {
+    release = receipt(result, appId);
+  } catch {
+    checks.push("Conflicting Orbit release receipt");
+  }
+  const failures = checks.filter(Boolean).join(". ");
+  if (!release || failures) {
+    const message = `STOP after registration POST for ${appId} (${release ?? buildId}). ${failures}. Inspect Orbit before retrying.`;
+    console.error("::error::" + message);
+    throw new Error(message);
+  }
+  return release;
 }
 
 if (import.meta.main) {

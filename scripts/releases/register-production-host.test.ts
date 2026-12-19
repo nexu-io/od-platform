@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { checkWorkflows } from "../check-workflow-permissions.ts";
 import { registerProductionHost } from "./register-production-host.ts";
@@ -54,6 +55,29 @@ it("only allows a main dispatch to smoke and archive the verified digest before 
   expect(workflow(archive)).toContain("readback=--read-back");
 });
 
+it("runs a case-sensitive main guard before checkout and login", () => {
+  const { verify, smoke } = parse(text).jobs;
+  const [guard, checkout, login] = verify.steps;
+  expect(guard.shell).toBe("bash");
+  expect(guard.if).toBeUndefined();
+  expect(checkout.uses).toMatch(/^actions\/checkout@/);
+  expect(login.run).toContain("docker login");
+  expect(smoke.needs).toBe("verify");
+  const main = "refs/heads/main";
+  const caller = `nexu-io/od-platform/.github/workflows/${name}@`;
+  const run = (ref: string, workflowRef: string) =>
+    spawnSync("bash", ["-c", guard.run], {
+      env: { GITHUB_REF: ref, GITHUB_WORKFLOW_REF: caller + workflowRef },
+    }).status;
+  expect(run(main, main)).toBe(0);
+  expect(run("refs/heads/Main", main)).toBe(1);
+  expect(run(main, "refs/heads/Main")).toBe(1);
+  expect(run("refs/heads/Main", "refs/heads/Main")).toBe(1);
+  const config = parse(workflow(archive)).jobs.archive.steps[0].run;
+  expect(config).toContain('"$GITHUB_REF" != refs/heads/main');
+  expect(config).toContain(`"$CALLER" == ${caller}${main}`);
+});
+
 function row(app: string) {
   return {
     id: "rel_42",
@@ -81,6 +105,9 @@ function fixture(app = gateway) {
     environment_id,
     config_json: '{"autoDeploy":"off"}',
   }));
+  const after = structuredClone(targets);
+  const deployments = new Map<string, unknown[]>();
+  const reads: string[] = [];
   const writes: unknown[] = [];
   const result = row(app);
   const args = [source, "42", "2", app, digest, digest, digest];
@@ -97,15 +124,21 @@ function fixture(app = gateway) {
       });
       const { pathname, origin, searchParams } = new URL(url);
       expect(origin).toBe("https://orbit.powerformer.net");
+      if (writes.length) reads.push(url);
+      const offset = Number(searchParams.get("offset"));
+      if (pathname.endsWith("/deployments")) {
+        const id = searchParams.get("appId")!;
+        return { items: (deployments.get(id) ?? []).slice(offset, offset + 100) };
+      }
       const id = pathname.split("/")[4]!;
       expect([gateway, cover]).toContain(id);
       if (pathname.endsWith("/releases")) {
-        const offset = Number(searchParams.get("offset"));
         return { items: (history.get(id) ?? []).slice(offset, offset + 100) };
       }
-      return { app: { id, archived_at: null }, targets: targets.filter((t) => t.app_id === id) };
+      const current = writes.length ? after : targets;
+      return { app: { id, archived_at: null }, targets: current.filter((t) => t.app_id === id) };
     });
-  return { args, history, targets, writes, run, result };
+  return { args, history, targets, after, deployments, reads, writes, run, result };
 }
 
 it.each([gateway, cover])(
@@ -114,6 +147,14 @@ it.each([gateway, cover])(
     const test = fixture(app);
     test.history.set(app === gateway ? cover : gateway, [row(app === gateway ? cover : gateway)]);
     await expect(test.run()).resolves.toBe("rel_42");
+    expect(test.reads.toSorted()).toEqual(
+      [gateway, cover]
+        .flatMap((id) => [
+          `https://orbit.powerformer.net/api/v1/apps/${id}`,
+          `https://orbit.powerformer.net/api/v1/deployments?appId=${id}&limit=100&offset=0`,
+        ])
+        .toSorted(),
+    );
     expect(test.writes).toEqual([
       {
         url: "https://orbit.powerformer.com/api/automation/v1/releases",
@@ -173,6 +214,50 @@ it.each([0, 1, 2])(
   },
 );
 
+it.each([0, 1, 2])("reports target %i changing after the POST", async (index) => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const test = fixture(cover);
+  const changed = test.after[index]!;
+  changed.config_json = '{"autoDeploy":"on_release"}';
+  await expect(test.run()).rejects.toThrow("autoDeploy off for all targets of " + changed.app_id);
+  expect(error).toHaveBeenCalledWith(expect.stringMatching(/^::error::STOP .*rel_42/));
+  expect(test.writes).toHaveLength(1);
+});
+
+it.each([gateway, cover])(
+  "detects a deployment for the new release on page two of %s",
+  async (app) => {
+    using error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const test = fixture(app);
+    test.deployments.set(
+      app,
+      Array.from({ length: 101 }, (_, i) => ({
+        id: "dep_" + i,
+        app_id: app,
+        release_id: i === 100 ? "rel_42" : "rel_previous",
+      })),
+    );
+    await expect(test.run()).rejects.toThrow("Unexpected deployment for " + app);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/^::error::STOP .*rel_42/));
+    expect(test.writes).toHaveLength(1);
+  },
+);
+
+it("allows unrelated deployments and fails closed on incomplete deployment history", async () => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const test = fixture();
+  const old = { id: "dep_1", app_id: cover, release_id: "rel_old" };
+  test.deployments.set(cover, [old]);
+  await expect(test.run()).resolves.toBe("rel_42");
+  expect(error).not.toHaveBeenCalled();
+  for (const items of [[old, old], [{ ...old, app_id: gateway }], [{ ...old, release_id: null }]]) {
+    const invalid = fixture();
+    invalid.deployments.set(cover, items);
+    await expect(invalid.run()).rejects.toThrow("Cannot verify deployments for " + cover);
+    expect(invalid.writes).toHaveLength(1);
+  }
+});
+
 it.each([3, 4, 5, 6])(
   "rejects a foreign destination or mismatched image evidence at %i",
   async (index) => {
@@ -183,8 +268,16 @@ it.each([3, 4, 5, 6])(
   },
 );
 
-it("checks the response even when registration returns success", async () => {
+it("rechecks targets and deployments even when the POST receipt conflicts", async () => {
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
   const test = fixture();
   test.result.app_id = cover;
+  test.after[1]!.config_json = '{"autoDeploy":"on_release"}';
+  test.deployments.set(gateway, [{ id: "dep_1", app_id: gateway, release_id: "rel_42" }]);
   await expect(test.run()).rejects.toThrow("Conflicting");
+  expect(error).toHaveBeenCalledWith(
+    expect.stringMatching(/^::error::STOP .*autoDeploy.*Unexpected deployment/),
+  );
+  expect(test.reads).toHaveLength(4);
+  expect(test.writes).toHaveLength(1);
 });

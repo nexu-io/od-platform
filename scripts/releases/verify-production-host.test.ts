@@ -1,10 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { fileSha256 } from "../lib/gateway-inventory.ts";
-import { documentHost } from "../lib/motion-release-fixture.ts";
 import { tempDirectory } from "../lib/temp-directory.ts";
 
 const repo = "nexu-io/od-platform";
@@ -15,28 +14,40 @@ const image = "ghcr.io/" + repo + "-gateway";
 const repository = { id: 1482228800, full_name: repo };
 const build = { head_sha: sha, run_attempt: 2, status: "completed", conclusion: "success" };
 
-async function simulate(fault = "") {
+const expected = {
+  schema: 1,
+  tag: image + ":prod-host-" + sha + "-42-2",
+  digest,
+  platform: sha,
+  hostSha256: "f5c62982d680925bbc15a81464928903bf8676636b87f0786fcf22237ebdf210",
+  hostFingerprint: "f".repeat(64),
+  sharedFiles: {
+    "/assets/shared-12345678.js":
+      "a44b832f74de68ff8c9af937829abd2298fa89faec27c3792e633904c2587e2c",
+  },
+  motionPin: { repo: "nexu-io/openmotion", commit: "d".repeat(40) },
+  motionBundled: false,
+};
+
+function simulate(fault = "", receipt: Partial<typeof expected> = expected) {
   using temp = tempDirectory("production-host-");
   const file = (name: string) => join(temp.path, name);
   const save = (name: string, data: unknown) => writeFileSync(file(name), JSON.stringify(data));
   const stub = (name: string, body: string) =>
     writeFileSync(file(name), "#!/usr/bin/env bash\nset -euo pipefail\n" + body, { mode: 0o755 });
-  await documentHost(file("shell"));
-  const tag = image + ":" + (fault === "regular" ? "sha-" + sha : "prod-host-" + sha + "-42-2");
-  const receipt = JSON.parse(
-    execFileSync(
-      "bash",
-      [
-        "scripts/releases/production-host-receipt.sh",
-        file("shell"),
-        image + ":prod-host-" + sha + "-42-2",
-        digest,
-        sha,
-      ],
-      { encoding: "utf8" },
-    ),
-  );
-  save("receipt.json", { ...receipt, tag, ...(fault === "pin" && { motionPin: {} }) });
+  mkdirSync(file("shell/assets"), { recursive: true });
+  writeFileSync(file("shell/assets/shared-12345678.js"), "export default 42;\n");
+  save("shell/.od-motion-host.json", {
+    schema: 1,
+    fingerprint: expected.hostFingerprint,
+    files: expected.sharedFiles,
+  });
+  save("pin", expected.motionPin);
+  save("receipt.json", {
+    ...receipt,
+    ...(fault === "regular" && { tag: image + ":sha-" + sha }),
+    ...(fault === "pin" && { motionPin: {} }),
+  });
   execFileSync("zip", ["-q", "receipt.zip", "receipt.json"], { cwd: temp.path });
   const pull = {
     merged: true,
@@ -115,7 +126,7 @@ async function simulate(fault = "") {
     `
 case "$1" in
   merge-base) [[ "$*" == "merge-base --is-ancestor $SOURCE $GITHUB_SHA" ]] ;;
-  show) [[ "$2" == "$SOURCE:compose/motion-pin.json" ]]; cat compose/motion-pin.json ;;
+  show) [[ "$2" == "$SOURCE:compose/motion-pin.json" ]]; cat "$RUNNER_TEMP/pin" ;;
   *) exit 1 ;;
 esac`,
   );
@@ -170,14 +181,17 @@ esac`,
     },
     encoding: "utf8",
   });
+  const [computed] = globSync(file("verified-host.*/computed.json"));
   return {
     ...result,
+    computed: computed && JSON.parse(readFileSync(computed, "utf8")),
     output: existsSync(file("output")) ? readFileSync(file("output"), "utf8") : "",
   };
 }
 
-it("binds the downloaded receipt and signed invocation to the pulled host", async () => {
-  const result = await simulate();
+it("binds the downloaded receipt and signed invocation to the pulled host", () => {
+  const result = simulate();
+  expect(result.computed).toEqual(expected);
   expect(result.stderr).toBe("");
   expect(result.status).toBe(0);
   expect(result.output).toBe("digest=" + digest + "\n");
@@ -196,8 +210,25 @@ it.each([
   "skipped",
   "unreviewed",
   "bundled",
-])("rejects %s without emitting a digest", async (fault) => {
-  const result = await simulate(fault);
+])("rejects %s without emitting a digest", (fault) => {
+  const result = simulate(fault);
   expect(result.status).not.toBe(0);
   expect(result.output).toBe("");
 });
+
+const changes = {
+  platform: "b".repeat(40),
+  hostSha256: "0".repeat(64),
+  hostFingerprint: "1".repeat(64),
+  sharedFiles: { "/assets/shared-12345678.js": "2".repeat(64) },
+  motionBundled: true,
+};
+
+for (const [key, value] of Object.entries(changes)) {
+  it.each(["missing", "changed"])("rejects %s " + key + " at receipt comparison", (mode) => {
+    const result = simulate("", { ...expected, [key]: mode === "missing" ? undefined : value });
+    expect(result.computed).toEqual(expected);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toBe("");
+  });
+}
