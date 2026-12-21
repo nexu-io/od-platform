@@ -17,7 +17,7 @@ import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { proxyRanges, type readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
-import { gameStudioPath } from "../../../registry/ogsd-game.ts";
+import { gameStudioPath, ogsdBase } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
 import { GameForwardObservation } from "./game-forward-observation.ts";
@@ -110,7 +110,7 @@ function hopClass(value: string | undefined) {
 function resolveClient(
   request: IncomingMessage,
   trusted: ProductionSite["trusted"],
-  mode: "strict" | "home" | "ingress" = "strict",
+  mode: "strict" | "passthrough" | "ingress" = "strict",
 ) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string")
@@ -142,12 +142,13 @@ function resolveClient(
     const index = trusted.findIndex((ranges) => inRange(ip, ranges));
     if (index !== -1) {
       if (
-        mode === "home" &&
+        mode === "passthrough" &&
         trusted.length === 2 &&
         index === 1 &&
         matches &&
         inRange(edge, cloudflare) &&
-        inRange(ip, cloudflare)
+        inRange(ip, cloudflare) &&
+        publicHtmlPage(request)
       )
         return { ip, cloudflareClient: true };
       return {
@@ -279,16 +280,61 @@ function gameHeaders(
   return headers;
 }
 
-function documentNavigation({ method, headers, url }: IncomingMessage, origin: URL) {
+const publicPages = new Set([
+  "/",
+  "/explore",
+  "/explore/community",
+  "/templates",
+  "/game",
+  "/game/explore",
+  ogsdBase,
+  ogsdBase + "/explore",
+]);
+const publicPageParameters = new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  "ref",
+  "lang",
+]);
+
+function htmlRead({ method, headers }: IncomingMessage) {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    acceptsHtml(headers.accept) &&
+    !headers.accept?.toLowerCase().includes("text/event-stream") &&
+    headers.range === undefined &&
+    headers["transfer-encoding"] === undefined &&
+    (headers["content-length"] ?? "0") === "0"
+  );
+}
+
+function publicHtmlPage(request: IncomingMessage) {
+  const { headers, url } = request;
   if (
-    (method !== "GET" && method !== "HEAD") ||
+    !url ||
+    !htmlRead(request) ||
+    headers.upgrade !== undefined ||
+    (headers["sec-fetch-dest"] !== undefined && headers["sec-fetch-dest"] !== "document") ||
+    (headers["sec-fetch-mode"] !== undefined && headers["sec-fetch-mode"] !== "navigate")
+  )
+    return false;
+  const query = url.indexOf("?");
+  if (query < 0) return publicPages.has(url);
+  if (!publicPages.has(url.slice(0, query))) return false;
+  for (const key of new URLSearchParams(url.slice(query)).keys())
+    if (!publicPageParameters.has(key)) return false;
+  return true;
+}
+
+function documentNavigation(request: IncomingMessage, origin: URL) {
+  const { headers, url } = request;
+  if (
     headers["sec-fetch-dest"] !== "document" ||
     headers["sec-fetch-mode"] !== "navigate" ||
-    !acceptsHtml(headers.accept) ||
-    headers.accept?.toLowerCase().includes("text/event-stream") ||
-    headers.range !== undefined ||
-    headers["transfer-encoding"] !== undefined ||
-    (headers["content-length"] ?? "0") !== "0"
+    !htmlRead(request)
   )
     return false;
   // Firefox sends document navigation headers even for <a download> exports.
@@ -401,10 +447,13 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     const log = beginSiteRequest(request, response);
     response.setHeader("X-OD-Request-Id", log.requestId);
     const client = request.socket;
-    const home = passthrough && !head && request.method === "GET" && request.url === "/";
     const resolved =
       "production" in config
-        ? resolveClient(request, config.production.trusted, home ? "home" : "strict")
+        ? resolveClient(
+            request,
+            config.production.trusted,
+            passthrough && !head ? "passthrough" : "strict",
+          )
         : siteClient(request, config.trusted);
     const ip = resolved.ip ?? (!production && !mount.testOverlay ? "0.0.0.0" : undefined);
     if (resolved.cloudflareClient)
