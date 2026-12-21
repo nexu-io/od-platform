@@ -122,3 +122,23 @@ export async function productionFixture(
     },
   };
 }
+
+export const studioSite = {
+  origin: "https://studio-origin.open-design.ai",
+  publicOrigin: "https://open-design.ai",
+  proxyChain: direct + ";172.64.0.0/13,2a06:98c0::/29",
+};
+
+export function studioEnvironment(key: Buffer) {
+  return {
+    OD_DEPLOYMENT_ENV: "prod",
+    OD_STUDIO_SAME_SITE_ENABLED: "1",
+    OD_STUDIO_SITE: JSON.stringify(studioSite),
+    OD_PROD_PROXY_CHAIN: studioSite.proxyChain,
+    OD_PROD_FULL_SITE: "1",
+    OD_PROD_GAME_MOUNT: "0",
+    OD_PROD_MOTION_MOUNT: "0",
+    OD_ACCOUNT_ROLLOUT: "0",
+    OD_STUDIO_SAME_SITE_SIGNING_KEY: key.toString("hex"),
+  };
+}

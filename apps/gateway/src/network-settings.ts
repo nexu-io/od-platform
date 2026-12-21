@@ -1,3 +1,4 @@
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import { BlockList, isIP } from "node:net";
 
 export function isDnsHostname(host: string) {
@@ -26,4 +27,15 @@ export function proxyRanges(name: string, value: string | undefined) {
     trusted.addSubnet(network, prefix, family === 4 ? "ipv4" : "ipv6");
   }
   return trusted;
+}
+
+export function parseCanonicalOrigin(origin: string) {
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin)) return;
+  const url = URL.parse(origin);
+  return url?.origin === origin ? url : undefined;
+}
+
+export function isMotionMediaOrigin(origin: string) {
+  const url = parseCanonicalOrigin(origin);
+  return !!url && isDnsHostname(url.hostname) && origin !== overlay.motionStorage;
 }

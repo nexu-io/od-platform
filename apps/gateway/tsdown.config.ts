@@ -1,4 +1,4 @@
-import { allowSameSite } from "./src/env.ts";
+import { allowSameSite, studioGateway } from "./src/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineConfig } from "tsdown";
@@ -15,18 +15,21 @@ for (const warning of validateFeatureTree(
 const sameSiteMarkers = ["OD_STUDIO_SAME_SITE_SIGNING_KEY", "sameSiteRouter", "sameSiteOrigin"];
 
 export default defineConfig({
-  define: { OD_INCLUDE_SAME_SITE: String(allowSameSite) },
+  define: { OD_STUDIO_ONLY: String(studioGateway), OD_INCLUDE_SAME_SITE: String(allowSameSite) },
   onSuccess(config) {
     const bundle = readFileSync(join(config.outDir, "main.mjs"), "utf8");
-    if (/OD_SM_TEST_GATEWAY|OD_INCLUDE_SAME_SITE|OD_PROD_REMOTE_HOST/u.test(bundle))
+    if (
+      /OD_STUDIO_GATEWAY|OD_STUDIO_ONLY|OD_SM_TEST_GATEWAY|OD_INCLUDE_SAME_SITE|OD_PROD_REMOTE_HOST/u.test(
+        bundle,
+      )
+    )
       throw new Error("Gateway routing mode must be fixed at build time");
     for (const marker of sameSiteMarkers) {
-      if (bundle.includes(marker) !== allowSameSite)
-        throw new Error(
-          allowSameSite
-            ? `Test gateway missing ${marker}`
-            : `Production gateway contains ${marker}`,
-        );
+      if (
+        bundle.includes(marker) !==
+        (allowSameSite && (!studioGateway || marker !== "sameSiteOrigin"))
+      )
+        throw new Error(`Unexpected presence or absence of ${marker} in gateway build`);
     }
   },
   entry: { main: "src/main.ts", "game-fixture-app": "../../fixtures/game-test/app.mjs" },

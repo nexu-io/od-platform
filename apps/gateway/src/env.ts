@@ -1,10 +1,16 @@
+import testConfig from "../../../registry/studio-test.json" with { type: "json" };
 import { sameSiteRouter, studioVerifier } from "./studio-passthrough.ts";
 import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import { studioLegacyTestOrigin, studioTestGateway } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
-import { readStudioSite } from "./studio-settings.ts";
+import { readStudioSite, productionStudioRouter } from "./studio-settings.ts";
 import { production } from "../../../registry/production-release.ts";
-import { isDnsHostname, proxyRanges } from "./network-settings.ts";
+import {
+  isDnsHostname,
+  proxyRanges,
+  parseCanonicalOrigin,
+  isMotionMediaOrigin,
+} from "./network-settings.ts";
 import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
 import {
   STAGING_ENV,
@@ -182,17 +188,6 @@ const DOCUMENT_HEADERS = [
   ["Referrer-Policy", "OD_REFERRER_POLICY", "strict-origin-when-cross-origin"],
   ["X-Content-Type-Options", "OD_CONTENT_TYPE_OPTIONS", "nosniff"],
 ] as const;
-
-function parseCanonicalOrigin(origin: string) {
-  if (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin)) return;
-  const url = URL.parse(origin);
-  return url?.origin === origin ? url : undefined;
-}
-
-function isMotionMediaOrigin(origin: string) {
-  const url = parseCanonicalOrigin(origin);
-  return !!url && isDnsHostname(url.hostname) && origin !== overlay.motionStorage;
-}
 
 function readGameOrigin(name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_ORIGIN") {
   const origin = process.env[name]?.trim();
@@ -687,10 +682,32 @@ export function readProductionSite() {
       (flags.every((flag) => flag === undefined) || (!test && env.OD_PROD_APP_DELIVERY !== "1")))
   )
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
-  const studio = readStudioSite(test, env.OD_STUDIO_SITE, env.OD_TEST_SITE_HOST);
+  const studio = readStudioSite(test, env.OD_STUDIO_SITE, env.OD_TEST_SITE_HOST, studioGateway);
+  if ((env.OD_STUDIO_SAME_SITE_ENABLED ?? "0") !== (studioGateway ? "1" : "0"))
+    throw new Error("Invalid OD_STUDIO_SAME_SITE_ENABLED for gateway build");
+  const forwardOnly =
+    OD_PROD_FULL_SITE === "1" && OD_PROD_MOTION_MOUNT === "0" && OD_PROD_GAME_MOUNT === "0";
+  if (
+    studioGateway &&
+    (!forwardOnly ||
+      env.OD_ACCOUNT_ROLLOUT !== "0" ||
+      (env.OD_PROD_APP_DELIVERY ?? "0") !== "0" ||
+      env.OD_GAME_TEST_OVERLAY === "1" ||
+      env.OD_OGSD_GAME_MOUNT === "1" ||
+      env.OD_STUDIO_ROUTER_SIGNING_KEY !== undefined ||
+      env.OD_APP_ARCHIVE_PREFIX !== undefined ||
+      env.OD_APP_STORE !== undefined ||
+      env.OD_MOTION_STORE !== undefined ||
+      Object.keys(env).some((key) =>
+        /^OD_(?:POINTER_DDB_|TEST_|PR_PREVIEW_|GAME_SIGNING_)/u.test(key),
+      ))
+  )
+    throw new Error("Invalid production Studio gateway settings");
+  const router = studioGateway
+    ? productionStudioRouter(studio, OD_PROD_PROXY_CHAIN, env.OD_STUDIO_SAME_SITE_SIGNING_KEY)
+    : undefined;
   const sm = studio && test && env.OD_TEST_SITE_HOST === new URL(studioTestGateway).host;
-  const passthrough =
-    sm && OD_PROD_FULL_SITE === "1" && OD_PROD_MOTION_MOUNT === "0" && OD_PROD_GAME_MOUNT === "0";
+  const passthrough = sm && forwardOnly;
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
@@ -744,14 +761,17 @@ export function readProductionSite() {
   const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
     ...(studio && { studio }),
+    ...(router && { studioPassthrough: router.verify, sameSiteRouter: router }),
     ...(passthrough && {
       studioPassthrough: studioVerifier(env.OD_STUDIO_ROUTER_SIGNING_KEY),
-      ...(allowSameSite && {
-        sameSiteRouter: sameSiteRouter(
-          env.OD_STUDIO_SAME_SITE_SIGNING_KEY,
-          env.OD_STUDIO_ROUTER_SIGNING_KEY,
-        ),
-      }),
+      ...(allowSameSite &&
+        !studioGateway && {
+          sameSiteRouter: sameSiteRouter(
+            env.OD_STUDIO_SAME_SITE_SIGNING_KEY,
+            testConfig.sameSiteOrigin,
+            env.OD_STUDIO_ROUTER_SIGNING_KEY,
+          ),
+        }),
     }),
     ...(sm && { testTarget: "sm" as const }),
     ...(!test &&
@@ -768,9 +788,13 @@ export function readProductionSite() {
   };
 }
 
-// Only the sm Test build opts into same-site routing with the production remote shell.
+declare const OD_STUDIO_ONLY: boolean;
+export const studioGateway =
+  typeof OD_STUDIO_ONLY === "undefined" ? process.env.OD_STUDIO_GATEWAY === "1" : OD_STUDIO_ONLY;
 declare const OD_INCLUDE_SAME_SITE: boolean;
 export const allowSameSite =
   typeof OD_INCLUDE_SAME_SITE === "undefined"
-    ? process.env.OD_PROD_REMOTE_HOST !== "1" || process.env.OD_SM_TEST_GATEWAY === "1"
+    ? studioGateway ||
+      process.env.OD_PROD_REMOTE_HOST !== "1" ||
+      process.env.OD_SM_TEST_GATEWAY === "1"
     : OD_INCLUDE_SAME_SITE;

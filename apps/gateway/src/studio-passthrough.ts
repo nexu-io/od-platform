@@ -1,7 +1,6 @@
 import { createHmac, createSecretKey, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
-import testConfig from "../../../registry/studio-test.json" with { type: "json" };
 import { studioAssets, studioRoot, within } from "../../../registry/studio.ts";
 
 export function studioTarget(raw: string) {
@@ -65,9 +64,9 @@ export function studioVerifier(value: string | undefined) {
   };
 }
 
-export function sameSiteRouter(value: string | undefined, preview: string | undefined) {
+export function sameSiteRouter(value: string | undefined, publicOrigin: string, preview?: string) {
   if (value === undefined) return;
   if (!/^[a-f0-9]{64}$/u.test(value) || value === preview)
     throw new Error("Invalid OD_STUDIO_SAME_SITE_SIGNING_KEY");
-  return { origin: new URL(testConfig.sameSiteOrigin), verify: studioVerifier(value) };
+  return { origin: new URL(publicOrigin), verify: studioVerifier(value) };
 }

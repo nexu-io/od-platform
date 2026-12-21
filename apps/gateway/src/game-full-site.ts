@@ -11,7 +11,7 @@ import {
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
-import { allowSameSite, type readGameFullSite } from "./env.ts";
+import { allowSameSite, studioGateway, type readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
 import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
@@ -126,7 +126,7 @@ export function studioIp(
   const sameSite = allowSameSite && site.sameSiteRouter;
   if (sameSite && origin.origin === sameSite.origin.origin) {
     if (
-      studio.trusted.length !== 3 ||
+      studio.trusted.length !== (studioGateway ? 2 : 3) ||
       headers["x-od-studio-hop"] !== "1" ||
       !headers["cf-connecting-ip"] ||
       !within(request.url!.split("?", 1)[0]!, studioRoot)

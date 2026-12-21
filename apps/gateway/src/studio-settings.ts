@@ -9,12 +9,16 @@ import {
   studioTestGateway,
 } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
+import { sameSiteRouter } from "./studio-passthrough.ts";
 import { isDnsHostname, proxyRanges } from "./network-settings.ts";
+
+const studioGatewayHost = "studio-origin.open-design.ai";
 
 export function readStudioSite(
   test: boolean,
   value: string | undefined,
   testHost: string | undefined,
+  dedicated: boolean,
 ) {
   if (value === undefined || value === "0") return;
   const invalid = new Error("Invalid OD_STUDIO_SITE");
@@ -36,6 +40,7 @@ export function readStudioSite(
     !/^https:\/\/[a-z0-9.-]+$/u.test(origin) ||
     URL.parse(origin)?.origin !== origin ||
     !isDnsHostname(new URL(origin).hostname) ||
+    (!dedicated && origin === "https://" + studioGatewayHost) ||
     [productionOrigin, studioOrigin, overlay.origin, studioLegacyTestOrigin, publicOrigin].includes(
       origin,
     ) ||
@@ -67,7 +72,26 @@ export function readStudioSite(
   return {
     publicOrigin,
     host: new URL(origin).host,
+    proxyChain,
     trusted: chain.map((ranges) => proxyRanges("OD_STUDIO_SITE", ranges)),
     redirects,
   };
+}
+
+export function productionStudioRouter(
+  studio: ReturnType<typeof readStudioSite>,
+  chain: string | undefined,
+  key: string | undefined,
+) {
+  if (
+    studio?.host !== studioGatewayHost ||
+    studio.publicOrigin !== studioOrigin ||
+    studio.redirects.size ||
+    studio.trusted.length !== 2 ||
+    studio.proxyChain !== chain
+  )
+    throw new Error("Invalid production Studio gateway settings");
+  const router = sameSiteRouter(key, studio.publicOrigin);
+  if (!router) throw new Error("Missing OD_STUDIO_SAME_SITE_SIGNING_KEY");
+  return router;
 }

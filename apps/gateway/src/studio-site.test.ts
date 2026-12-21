@@ -49,6 +49,7 @@ it.each([
   { origin: studioOrigin },
   { origin: productionOrigin },
   { origin: "http://origin.example" },
+  { origin: "https://studio-origin.open-design.ai" },
   { origin: "https://origin.example/x" },
   { proxyChain: "" },
   { proxyChain: "0.0.0.0/0" },
