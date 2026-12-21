@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import type { IncomingMessage, RequestListener } from "node:http";
+import type { ClientRequest, IncomingMessage, RequestListener } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import { direct, productionFixture } from "../../../scripts/lib/production-site-fixture.ts";
 
@@ -18,6 +18,14 @@ const worker = "2a06:98c0:3600::103";
 
 function headers(ip: string, via = edge) {
   return { "x-forwarded-for": ip + ", " + via, "cf-connecting-ip": ip };
+}
+
+async function responseStatus(request: ClientRequest, body?: string) {
+  const received = once(request, "response") as Promise<[IncomingMessage]>;
+  request.end(body);
+  const [reply] = await received;
+  reply.resume();
+  return reply.statusCode;
 }
 
 afterEach(() => {
@@ -123,11 +131,7 @@ it("distinguishes an untrusted socket, missing XFF and missing client report", a
   using site = await productionFixture(forward, undefined, undefined, chain);
   const request = site.start("/");
   request.removeHeader("x-forwarded-for");
-  const received = once(request, "response") as Promise<[IncomingMessage]>;
-  request.end();
-  const [reply] = await received;
-  reply.resume();
-  expect(reply.statusCode).toBe(400);
+  expect(await responseStatus(request)).toBe(400);
   expect((await site.read("/", { "x-forwarded-for": worker + ", " + edge })).status).toBe(400);
   expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toMatchObject([
     { reason: "proxy_chain", hop: "socket", hop_class: "ipv4" },
@@ -182,7 +186,7 @@ it.each(["GET", "HEAD"])(
     );
     const pages = [
       "/",
-      "/?utm_source=cover",
+      "/?utm_source=cover&utm_medium=social&utm_campaign=a&utm_content=b&utm_term=c",
       "/explore?ref=a%2Fb&lang=en&ref=c+d",
       "/explore/community",
       "/templates",
@@ -272,7 +276,7 @@ it("keeps unknown, nested, non-document and noncanonical targets out of the page
       expect((await site.read(path, headers(worker), method)).status).toBe(400);
   for (const extra of [
     { accept: "application/json" },
-    { accept: "*/*" },
+    { accept: "*/*;q=0" },
     { accept: "text/html;q=0" },
     { accept: "text/html, text/event-stream" },
     { range: "bytes=0-1" },
@@ -284,3 +288,74 @@ it("keeps unknown, nested, non-document and noncanonical targets out of the page
       expect((await site.read(path, { ...headers(worker), ...extra })).status).toBe(400);
   expect(send).not.toHaveBeenCalled();
 });
+
+it.each(["GET", "HEAD"])(
+  "accepts an omitted or compatible Accept for a public %s",
+  async (method) => {
+    using site = await productionFixture(forward, undefined, undefined, chain);
+    for (const path of ["/", "/explore"]) {
+      const request = site.start(path, headers(worker), method);
+      request.removeHeader("accept");
+      expect(await responseStatus(request)).toBe(200);
+      for (const accept of [
+        "*/*",
+        "text/*",
+        "text/html",
+        "text/*;q=0.001",
+        "application/json, */*;q=0.5",
+        "TEXT/HTML; Q=1.0, text/*;q=0",
+        "*/*;q=0, text/*",
+      ]) {
+        expect((await site.read(path, { ...headers(worker), accept }, method)).status).toBe(200);
+      }
+    }
+  },
+);
+
+it("reports why a corroborated Cloudflare client missed the public page exception", async () => {
+  observation.mockReturnValue("test");
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const send = vi.fn<RequestListener>((req, res) => res.end());
+  using site = await productionFixture(forward, undefined, send, chain);
+  for (const [path, accept, reason] of [
+    ["/Explore", "*/*", "path"],
+    ["/explore?project=private", "text/*", "query"],
+    ["/", "application/json", "accept"],
+    ["/", "text/event-stream, */*", "accept"],
+    ["/", "text/html;q=0, */*", "accept"],
+    ["/explore", "*/*, TEXT/HTML; Q = 0.000", "accept"],
+    ["/explore", "text/*;q=0, */*", "accept"],
+    ["/explore", "text/html;q=invalid, text/*", "accept"],
+  ] as const) {
+    const reply = await site.read(path, { ...headers(worker), accept });
+    expect(reply.status).toBe(400);
+    expect(JSON.parse(String(warnings.mock.calls.at(-1)?.[0]))).toEqual({
+      event: "game_unknown_client_ip",
+      total: warnings.mock.calls.length,
+      reason: "proxy_range",
+      hop: "client",
+      hop_class: "cloudflare_ipv6",
+      cf_report: "matched",
+      page_rejection: reason,
+      request_id: reply.headers["x-od-request-id"],
+    });
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(["GET", "HEAD"])(
+  "rejects %s pages carrying a body before contacting Game",
+  async (method) => {
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const send = vi.fn<RequestListener>((req, res) => res.end());
+    using site = await productionFixture(forward, undefined, send, chain);
+    for (const extra of [{ "content-length": "1" }, { "transfer-encoding": "chunked" }] as const) {
+      const request = site.start("/", { ...headers(worker), ...extra }, method);
+      expect(await responseStatus(request, "x")).toBe(400);
+      expect(JSON.parse(String(warnings.mock.calls.at(-1)?.[0]))).toMatchObject({
+        page_rejection: "body",
+      });
+    }
+    expect(send).not.toHaveBeenCalled();
+  },
+);

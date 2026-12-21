@@ -107,10 +107,14 @@ The public page exception matches the raw path exactly against `/`,
 `/explore`, `/explore/community`, `/templates`, `/game`, `/game/explore`,
 `/studios/game` and `/studios/game/explore`. Query keys are limited to
 `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `ref`
-and `lang`. The original query order and encoding are preserved. The
-gateway requires GET or HEAD with an explicit HTML Accept value, including
-on the home page. Any supplied fetch destination and mode must indicate
-document navigation. Ranges, request bodies, event streams and upgrades
+and `lang`. The original query order and encoding are preserved.
+
+GET and HEAD requests may omit `Accept`. If present, the most specific
+matching range (`text/html`, then `text/*`, then `*/*`) must have positive
+quality. An explicit `text/html;q=0` takes precedence over any wildcard.
+The gateway rejects event-stream requests even when they include a wildcard.
+Document retry eligibility still requires explicit HTML acceptance.
+Any supplied fetch destination and mode must indicate document navigation. Ranges, request bodies, event streams and upgrades
 are excluded. API routes, authentication, metrics, editor routes, nested
 service paths and unknown paths stay outside this exception.
 
@@ -125,8 +129,11 @@ Each `game_unknown_client_ip` warning includes a reason (`proxy_chain`,
 (socket, forwarded header, proxy or client) and its `hop_class` (missing,
 empty, malformed, unspecified, IPv4 or IPv6, with a Cloudflare prefix for
 published ranges). For `proxy_range`, `cf_report` distinguishes a missing,
-matched or conflicting CF-Connecting-IP. Accepted Cloudflare public page
-clients emit `game_cloudflare_client_ip` with the address class. Both
+matched or conflicting CF-Connecting-IP. When a corroborated Cloudflare
+client fails the public page check, `page_rejection` identifies the first
+failed condition (`method`, `upgrade`, `range`, `body`, `fetch_metadata`,
+`path`, `query` or `accept`). This field is omitted for the MCP exception.
+Accepted Cloudflare public page clients emit `game_cloudflare_client_ip` with the address class. Both
 events include the request ID when HTTP observation is enabled. Neither
 event records an address or a raw header.
 

@@ -340,6 +340,8 @@ it.each([
   ["GET", "/", { range: "bytes=0-99" }, ""],
   ["GET", "/", { accept: "text/html, text/event-stream" }, ""],
   ["GET", "/", { accept: "text/event-stream" }, ""],
+  ["GET", "/", { accept: "*/*" }, ""],
+  ["HEAD", "/", { accept: "text/*" }, ""],
   ["GET", "/", { "transfer-encoding": "chunked" }, "chunk"],
   ["GET", "/", { "content-length": "1" }, "x"],
   ["HEAD", "/", { "content-length": "1" }, "x"],

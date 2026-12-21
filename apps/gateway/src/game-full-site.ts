@@ -141,19 +141,22 @@ function resolveClient(
   if (mode !== "ingress") {
     const index = trusted.findIndex((ranges) => inRange(ip, ranges));
     if (index !== -1) {
+      let pageRejection;
       if (
         mode === "passthrough" &&
         trusted.length === 2 &&
         index === 1 &&
         matches &&
         inRange(edge, cloudflare) &&
-        inRange(ip, cloudflare) &&
-        publicHtmlPage(request)
-      )
-        return { ip, cloudflareClient: true };
+        inRange(ip, cloudflare)
+      ) {
+        pageRejection = publicPageRejection(request);
+        if (!pageRejection) return { ip, cloudflareClient: true };
+      }
       return {
         verifiedChain: true,
         reason: "proxy_range",
+        page_rejection: pageRejection,
         hop: "client",
         hop_class: hopClass(ip),
         cf_report: reported === undefined ? "missing" : matches ? "matched" : "conflicting",
@@ -209,17 +212,16 @@ export function proxyHeader(key: string) {
   return key.startsWith("x-forwarded-") || proxyHeaders.has(key);
 }
 
+function positiveQuality(param: string) {
+  if (!/^\s*q\s*=/u.test(param)) return true;
+  const quality = param.slice(param.indexOf("=") + 1).trim();
+  return /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/u.test(quality) && Number(quality) > 0;
+}
+
 function eventStreamOnly(accept: string | undefined) {
   if (!accept || accept.includes(",")) return false;
   const [media, ...parameters] = accept.toLowerCase().split(";");
-  return (
-    media?.trim() === "text/event-stream" &&
-    parameters.every((param) => {
-      if (!/^\s*q\s*=/u.test(param)) return true;
-      const quality = param.slice(param.indexOf("=") + 1).trim();
-      return /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/u.test(quality) && Number(quality) > 0;
-    })
-  );
+  return media?.trim() === "text/event-stream" && parameters.every(positiveQuality);
 }
 
 function headerSize(request: IncomingMessage, headers: OutgoingHttpHeaders) {
@@ -300,41 +302,50 @@ const publicPageParameters = new Set([
   "lang",
 ]);
 
-function htmlRead({ method, headers }: IncomingMessage) {
-  return (
-    (method === "GET" || method === "HEAD") &&
-    acceptsHtml(headers.accept) &&
-    !headers.accept?.toLowerCase().includes("text/event-stream") &&
-    headers.range === undefined &&
-    headers["transfer-encoding"] === undefined &&
-    (headers["content-length"] ?? "0") === "0"
-  );
+function allowsPublicHtml(accept: string | undefined) {
+  if (accept === undefined) return true;
+  const ranges = new Map<string, boolean>();
+  for (const entry of accept.toLowerCase().split(",")) {
+    const [media = "", ...parameters] = entry.split(";");
+    const range = media.trim();
+    if (range === "text/event-stream") return false;
+    if (range === "text/html" || range === "text/*" || range === "*/*")
+      ranges.set(range, ranges.get(range) !== false && parameters.every(positiveQuality));
+  }
+  return ranges.get("text/html") ?? ranges.get("text/*") ?? ranges.get("*/*") ?? false;
 }
 
-function publicHtmlPage(request: IncomingMessage) {
-  const { headers, url } = request;
+function publicPageRejection({ method, headers, url }: IncomingMessage) {
+  if (method !== "GET" && method !== "HEAD") return "method";
+  if (headers.upgrade !== undefined) return "upgrade";
+  if (headers.range !== undefined) return "range";
+  if (headers["transfer-encoding"] !== undefined || (headers["content-length"] ?? "0") !== "0")
+    return "body";
   if (
-    !url ||
-    !htmlRead(request) ||
-    headers.upgrade !== undefined ||
     (headers["sec-fetch-dest"] !== undefined && headers["sec-fetch-dest"] !== "document") ||
     (headers["sec-fetch-mode"] !== undefined && headers["sec-fetch-mode"] !== "navigate")
   )
-    return false;
+    return "fetch_metadata";
+  if (!url) return "path";
   const query = url.indexOf("?");
-  if (query < 0) return publicPages.has(url);
-  if (!publicPages.has(url.slice(0, query))) return false;
-  for (const key of new URLSearchParams(url.slice(query)).keys())
-    if (!publicPageParameters.has(key)) return false;
-  return true;
+  if (!publicPages.has(query < 0 ? url : url.slice(0, query))) return "path";
+  if (query >= 0) {
+    for (const key of new URLSearchParams(url.slice(query)).keys())
+      if (!publicPageParameters.has(key)) return "query";
+  }
+  if (!allowsPublicHtml(headers.accept)) return "accept";
 }
 
-function documentNavigation(request: IncomingMessage, origin: URL) {
-  const { headers, url } = request;
+function documentNavigation({ method, headers, url }: IncomingMessage, origin: URL) {
   if (
+    (method !== "GET" && method !== "HEAD") ||
     headers["sec-fetch-dest"] !== "document" ||
     headers["sec-fetch-mode"] !== "navigate" ||
-    !htmlRead(request)
+    !acceptsHtml(headers.accept) ||
+    headers.accept?.toLowerCase().includes("text/event-stream") ||
+    headers.range !== undefined ||
+    headers["transfer-encoding"] !== undefined ||
+    (headers["content-length"] ?? "0") !== "0"
   )
     return false;
   // Firefox sends document navigation headers even for <a download> exports.
@@ -479,6 +490,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           hop: resolved.hop,
           hop_class: resolved.hop_class,
           cf_report: resolved.cf_report,
+          page_rejection: mcp ? undefined : resolved.page_rejection,
           ...(log.detailed && { request_id: log.requestId }),
         }),
       );
