@@ -1,0 +1,134 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { expect, it } from "vitest";
+import { parse } from "yaml";
+import { documentHost, facade } from "../lib/motion-release-fixture.ts";
+import { tempDirectory } from "../lib/temp-directory.ts";
+
+const sha = "a".repeat(40);
+const image = "ghcr.io/nexu-io/od-platform-gateway";
+const workflow = readFileSync(".github/workflows/production-gateway.yml", "utf8");
+const caller = readFileSync(".github/workflows/publish-gateway-image.yml", "utf8");
+const script = resolve("scripts/releases/studio-gateway.sh");
+const ref = "refs/heads/main";
+const workflowRef = "nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@" + ref;
+
+it("isolates Studio from host, Test, composition, bootstrap and registration", () => {
+  const { on, jobs } = parse(caller);
+  expect(on.workflow_dispatch.inputs.studio_source).toMatchObject({ type: "string", default: "" });
+  const studio = jobs["production-studio"];
+  expect(studio.uses).toBe("./.github/workflows/production-gateway.yml");
+  expect(studio.secrets).toBeUndefined();
+  expect(studio.if).toContain("github.event_name == 'workflow_dispatch'");
+  expect(studio.if).toContain("github.ref == 'refs/heads/main'");
+  expect(studio.if).toContain("inputs.studio_source == github.sha");
+  const reject = jobs["reject-mixed-studio"].if;
+  expect(reject).toContain("inputs.studio_source != github.sha");
+  for (const mode of Object.keys(on.workflow_dispatch.inputs)) {
+    if (mode === "studio_source") continue;
+    expect(studio.if.split(" && ")).toContain("!inputs." + mode);
+    expect(reject).toContain("inputs." + mode);
+  }
+  for (const job of ["production", "release", "ogsd", "archive-bootstrap"])
+    expect(jobs[job].if).toContain("!inputs.studio_source");
+  expect(jobs["register-bootstrap"].needs).toBe("archive-bootstrap");
+  expect(workflow).toContain(
+    'tag="$IMAGE:prod-studio-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"',
+  );
+  expect(workflow).toContain("'studio-receipt' || 'production-receipt'");
+  expect(workflow).toContain(
+    'verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"',
+  );
+  expect(workflow).toContain('docker pull "$IMAGE@$digest"');
+});
+
+function invoke(command: string, args: string[], env = {}, cwd = ".") {
+  return spawnSync("bash", ["-euo", "pipefail", "-c", 'source "$0"; ' + command, script, ...args], {
+    cwd,
+    env: {
+      PATH: "/usr/bin:/bin",
+      GITHUB_SHA: sha,
+      STUDIO_SOURCE: sha,
+      GITHUB_RUN_ID: "42",
+      GITHUB_RUN_ATTEMPT: "2",
+      GITHUB_REF: ref,
+      GITHUB_WORKFLOW_REF: workflowRef,
+      ...env,
+    },
+    encoding: "utf8",
+  });
+}
+
+it("requires the approved full main revision and a Studio-capable Dockerfile", () => {
+  using temp = tempDirectory("od-studio-args-");
+  const args = (env = {}) => invoke("studio_build_arg", [], env, temp.path);
+  const file = join(temp.path, "Dockerfile");
+  writeFileSync(file, "ARG OD_PROD_REMOTE_HOST=0\n");
+  expect(args().status).not.toBe(0);
+  writeFileSync(file, "ARG OD_STUDIO_GATEWAY=0\n");
+  expect(args().stdout.trim()).toBe("OD_STUDIO_GATEWAY=1");
+  for (const source of ["", sha.slice(1), sha.toUpperCase(), "b".repeat(40), sha + "\n"])
+    expect(args({ STUDIO_SOURCE: source }).status).not.toBe(0);
+  expect(args({ GITHUB_REF: "refs/heads/Main" }).status).not.toBe(0);
+  expect(args({ GITHUB_WORKFLOW_REF: "other" }).status).not.toBe(0);
+  expect(workflow).toContain("arg=$(studio_build_arg)");
+  expect(workflow).toContain('extra=(--build-arg "$arg"');
+  expect(workflow).toContain("--platform linux/amd64 --target runtime");
+  expect(workflow).toContain(
+    '--build-arg OD_PROD_REMOTE_HOST=1 "${extra[@]}" --build-arg "OD_PLATFORM_SOURCE=$GITHUB_SHA"',
+  );
+  expect(workflow.indexOf('studio_verify_bundle "')).toBeGreaterThan(
+    workflow.indexOf("docker buildx"),
+  );
+  expect(workflow.indexOf('studio_verify_bundle "')).toBeLessThan(workflow.indexOf("docker save"));
+});
+
+it("rejects ordinary, Test and runtime-selectable bundles before publication", () => {
+  using temp = tempDirectory("od-studio-markers-");
+  const file = join(temp.path, "main.mjs");
+  const check = (content: string) => {
+    writeFileSync(file, content);
+    return invoke('studio_verify_bundle "$1"', [file]).status;
+  };
+  const valid = "sameSiteRouter OD_STUDIO_SAME_SITE_SIGNING_KEY studio-origin.open-design.ai";
+  expect(check(valid)).toBe(0);
+  for (const content of [
+    "",
+    valid.replace("sameSiteRouter", ""),
+    valid + " sameSiteOrigin",
+    valid + " OD_STUDIO_GATEWAY",
+  ])
+    expect(check(content)).not.toBe(0);
+});
+
+it("binds the verified Studio receipt to a dedicated digest-only Orbit handoff", async () => {
+  using temp = tempDirectory("od-studio-receipt-");
+  await documentHost(temp.path);
+  const digest = "sha256:" + "b".repeat(64);
+  const tag = image + ":prod-studio-" + sha + "-42-2";
+  const receipt = (value = tag, hash = digest) =>
+    invoke('studio_receipt "$@"', [temp.path, value, hash]);
+  const result = receipt();
+  expect(result.status).toBe(0);
+  const parsed = JSON.parse(result.stdout);
+  expect(parsed).toMatchObject({
+    tag,
+    digest,
+    platform: sha,
+    destination: "od-platform-gateway-studio",
+  });
+  expect(parsed.release).toEqual({
+    sourceRef: ref,
+    sourceSha: sha,
+    buildId: "nexu-io/od-platform:42.2",
+    buildUrl: "https://github.com/nexu-io/od-platform/actions/runs/42",
+    artifact: { kind: "container", digest, uri: image + "@" + digest },
+  });
+  for (const invalid of ["prod-host", "sm", "latest"])
+    expect(receipt(tag.replace("prod-studio", invalid)).status).not.toBe(0);
+  expect(receipt(tag.replace("-42-2", "-42-1")).status).not.toBe(0);
+  expect(receipt(tag, "sha256:abcd").status).not.toBe(0);
+  writeFileSync(join(temp.path, facade["react-router"]), "changed");
+  expect(receipt().status).not.toBe(0);
+});

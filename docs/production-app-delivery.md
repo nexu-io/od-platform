@@ -88,6 +88,55 @@ deployed manifest digest for `OD_RELEASE_DIGEST` and `--x-od-release`.
 The CLI and gateway encode it losslessly as `prod-sha256-<hex>` in the schema
 2 rollout ID, including in audit entries. Status reports the HTTP digest form.
 
+## Build the dedicated production Studio gateway
+
+Use **Publish gateway image** on `main` after the dedicated Studio runtime
+([#433](https://github.com/nexu-io/od-platform/pull/433)) and this workflow
+are both on the reviewed main commit. Integrate the runtime via the site-merge
+branch or port it to main first. A feature branch SHA cannot be published here.
+Confirm the approved 40-character lowercase SHA is still the main tip and that
+the approval covers publishing the Studio image. Do not substitute the current tip
+automatically if it changes.
+
+After approval, set `APPROVED_PLATFORM_SHA` to that exact commit and run:
+
+```sh
+gh workflow run publish-gateway-image.yml --repo nexu-io/od-platform --ref main \
+  -f studio_source="${APPROVED_PLATFORM_SHA:?}" -f compose_motion=false \
+  -f production_host=false -f ogsd_game_host=false -f test_remote_host=false \
+  -f register_orbit=false -f register_fixed_test=false -f bootstrap_fixed_test=false
+```
+
+A nonempty `studio_source` selects only `production-studio`. An empty field
+keeps the existing publication modes. The workflow rejects mixed modes and
+mismatched revisions. Before building it checks for the Studio Dockerfile
+argument. It builds the `runtime` target for `linux/amd64` with
+`OD_PROD_REMOTE_HOST=1`, `OD_STUDIO_GATEWAY=1` and `OD_PLATFORM_SOURCE=<sha>`.
+The build checks the compiled gateway for the production verifier and rejects
+the Test bundle. The publisher rechecks the main tip, verifies the archive and
+runtime ID, and pushes only
+`ghcr.io/nexu-io/od-platform-gateway:prod-studio-<sha>-<run>-<attempt>`.
+It pulls the digest, checks the shared files, and verifies build provenance.
+No signing key or Orbit credentials are required.
+
+Keep the successful `production-studio / build` and `production-studio / publish`
+run, the digest in the summary and `studio-receipt-<run>-<attempt>/receipt.json`.
+Discard results from incomplete runs. For a separately approved registration:
+
+1. Match the dispatch SHA, run, attempt and tag to the receipt. Verify the digest
+   against the tag and the GitHub attestation for `production-gateway.yml` at
+   that main SHA and the original run attempt. Use the immutable
+   `release.artifact.uri` ending in `@sha256:…`.
+2. Confirm that `destination` is `od-platform-gateway-studio` and resolve its
+   dedicated production Orbit application ID with the platform owner. Stop if it
+   is absent, shared, or targets another release. Verify its registration and
+   deployment policies before proceeding.
+3. The receipt's `release` object contains `sourceRef`, `sourceSha`, `buildId`,
+   `buildUrl` and the container `artifact`. The separate registration owner adds
+   the verified `appId` after approval. This workflow never contacts Orbit or
+   deploys. Never pass this receipt to **Register production gateway host**,
+   Cover, fixed Test or the sm Test registration path.
+
 ## Reader configuration
 
 Leave `OD_PROD_APP_DELIVERY` unset or `0` for existing deployments.
