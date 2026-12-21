@@ -68,7 +68,7 @@ function canonicalIp(ip: string | undefined) {
   }
 }
 
-export function productionIp(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
+function productionClient(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string") return;
   const chain = forwarded.split(",").map((value) => value.trim());
@@ -78,15 +78,19 @@ export function productionIp(request: IncomingMessage, trusted: ProductionSite["
     hop = chain.pop();
   }
   const ip = canonicalIp(hop);
-  if (!ip || ip === "0.0.0.0" || ip === "::" || trusted.some((ranges) => inRange(ip, ranges)))
-    return;
+  if (!ip || ip === "0.0.0.0" || ip === "::") return { reason: "invalid_client" };
+  if (trusted.some((ranges) => inRange(ip, ranges))) return { reason: "proxy_range" };
   const reported = request.headers["cf-connecting-ip"];
   if (
     reported !== undefined &&
     (typeof reported !== "string" || canonicalIp(reported.trim()) !== ip)
   )
-    return;
-  return ip;
+    return { reason: "conflicting_client" };
+  return { ip };
+}
+
+export function productionIp(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
+  return productionClient(request, trusted)?.ip;
 }
 
 export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
@@ -120,6 +124,7 @@ const proxyHeaders = new Set([
   "x-original-host",
   "x-host",
   "x-client-ip",
+  "x-real-ip",
   "x-original-forwarded-for",
   "x-cluster-client-ip",
   "x-proxyuser-ip",
@@ -165,7 +170,7 @@ function gameHeaders(
   request: IncomingMessage,
   origin: URL,
   upgrade: boolean,
-  ip: string,
+  ip: string | undefined,
   passthrough: boolean,
 ) {
   const headers = endToEnd(request);
@@ -174,8 +179,10 @@ function gameHeaders(
   headers["x-forwarded-host"] = origin.host;
   headers["x-forwarded-proto"] = "https";
   headers["x-forwarded-port"] = origin.port || "443";
-  headers["x-forwarded-for"] = ip;
-  headers["x-real-ip"] = ip;
+  if (ip) {
+    headers["x-forwarded-for"] = ip;
+    headers["x-real-ip"] = ip;
+  }
   const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
   if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
   else delete headers.cookie;
@@ -322,18 +329,34 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     const log = beginSiteRequest(request, response);
     response.setHeader("X-OD-Request-Id", log.requestId);
     const client = request.socket;
+    const verifiedChain = production && productionClient(request, production.trusted);
     const ip =
       "production" in config
-        ? productionIp(request, config.production.trusted)
+        ? verifiedChain?.ip
         : (clientIp(request, config.trusted) ?? (mount.testOverlay ? undefined : "0.0.0.0"));
     if (!ip || ip === "0.0.0.0") {
       unknownIpTotal++;
-      console.warn(JSON.stringify({ event: "game_unknown_client_ip", total: unknownIpTotal }));
-    }
-    if (!ip) {
-      response.once("finish", () => log.record(400));
-      response.writeHead(400).end();
-      return;
+      const mcp =
+        passthrough &&
+        !head &&
+        request.url?.split("?", 1)[0] === "/mcp" &&
+        ["GET", "POST", "DELETE"].includes(request.method ?? "");
+      console.warn(
+        JSON.stringify({
+          event: "game_unknown_client_ip",
+          total: unknownIpTotal,
+          ...(mcp &&
+            log.detailed && {
+              request_id: log.requestId,
+              reason: verifiedChain?.reason ?? "proxy_chain",
+            }),
+        }),
+      );
+      if (!ip && (!mcp || !verifiedChain)) {
+        response.once("finish", () => log.record(400));
+        response.writeHead(400).end();
+        return;
+      }
     }
     const navigation = !head && documentNavigation(request, origin);
     const options = {

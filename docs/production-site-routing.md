@@ -91,7 +91,16 @@ The chain assumes each proxy appends its peer to X-Forwarded-For.
 The gateway verifies the socket and each successive trusted hop from the
 right. It uses only the immediately preceding client address. Extra values
 to the left cannot select the client. Missing, malformed, unspecified,
-proxy-range or conflicting CF-Connecting-IP values cause a local 400.
+proxy-range or conflicting CF-Connecting-IP values normally cause a local 400.
+In passthrough-only mode, HTTP GET, POST and DELETE on the exact `/mcp`
+path can reach OpenGame without a verified client IP. The socket and every
+configured proxy must still match. In that case the gateway strips client IP
+headers and leaves authentication, session validation and streaming to OpenGame.
+With HTTP observation enabled, `game_unknown_client_ip` for these requests
+includes the request ID and distinguishes a rejected `proxy_chain` from an
+`invalid_client`, `proxy_range` or `conflicting_client` forwarded without an IP.
+Upgrades and mounted sites retain the strict IP check.
+
 Check the actual append behavior and approved ranges before enabling traffic.
 Do not use a catch-all range or the Test lane's hop count.
 
