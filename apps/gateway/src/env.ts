@@ -681,7 +681,7 @@ export function readGameFullSite(mount: ReturnType<typeof readMotionMount>) {
   };
 }
 
-function proxyRanges(name: string, value: string | undefined) {
+export function proxyRanges(name: string, value: string | undefined) {
   const trusted = new BlockList();
   for (const entry of (value ?? "").split(",")) {
     const [network = "", bits = "", extra] = entry.trim().split("/");
