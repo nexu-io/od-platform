@@ -93,15 +93,30 @@ right. It uses only the immediately preceding client address. Extra values
 to the left cannot select the client. Missing, malformed, unspecified,
 proxy-range or conflicting CF-Connecting-IP values normally cause a local 400.
 
-For passthrough-only HTTP `GET /` without a query or upgrade, the gateway can
-forward a Cloudflare egress address as the client. This requires exactly two
-configured hops, a verified socket and edge, and a matching CF-Connecting-IP.
+For passthrough-only public HTML reads the gateway can forward a Cloudflare
+egress address as the client. This requires exactly two configured hops, a
+verified socket and edge, and a matching CF-Connecting-IP.
 Both edge and client must be in the second group and in the
 [published Cloudflare ranges](https://www.cloudflare.com/ips/). The client
 must be outside the socket group. The snapshot in `game-full-site.ts` only
 constrains this exception. Review it alongside changes to the configured
 ranges. The gateway sends the canonical address in both rebuilt IP headers.
 The address may represent a shared Worker exit.
+
+The public page exception matches the raw path exactly against `/`,
+`/explore`, `/explore/community`, `/templates`, `/game`, `/game/explore`,
+`/studios/game` and `/studios/game/explore`. Query keys are limited to
+`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `ref`
+and `lang`. The original query order and encoding are preserved.
+
+GET and HEAD requests may omit `Accept`. If present, the most specific
+matching range (`text/html`, then `text/*`, then `*/*`) must have positive
+quality. An explicit `text/html;q=0` takes precedence over any wildcard.
+The gateway rejects event-stream requests even when they include a wildcard.
+Document retry eligibility still requires explicit HTML acceptance.
+Any supplied fetch destination and mode must indicate document navigation. Ranges, request bodies, event streams and upgrades
+are excluded. API routes, authentication, metrics, editor routes, nested
+service paths and unknown paths stay outside this exception.
 
 In passthrough-only mode, HTTP GET, POST and DELETE on the exact `/mcp`
 path can reach OpenGame without a verified client IP. The socket and every
@@ -114,8 +129,11 @@ Each `game_unknown_client_ip` warning includes a reason (`proxy_chain`,
 (socket, forwarded header, proxy or client) and its `hop_class` (missing,
 empty, malformed, unspecified, IPv4 or IPv6, with a Cloudflare prefix for
 published ranges). For `proxy_range`, `cf_report` distinguishes a missing,
-matched or conflicting CF-Connecting-IP. Accepted Cloudflare home page
-clients emit `game_cloudflare_client_ip` with the address class. Both
+matched or conflicting CF-Connecting-IP. When a corroborated Cloudflare
+client fails the public page check, `page_rejection` identifies the first
+failed condition (`method`, `upgrade`, `range`, `body`, `fetch_metadata`,
+`path`, `query` or `accept`). This field is omitted for the MCP exception.
+Accepted Cloudflare public page clients emit `game_cloudflare_client_ip` with the address class. Both
 events include the request ID when HTTP observation is enabled. Neither
 event records an address or a raw header.
 

@@ -17,7 +17,7 @@ import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { proxyRanges, type readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
-import { gameStudioPath } from "../../../registry/ogsd-game.ts";
+import { gameStudioPath, ogsdBase } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
 import { GameForwardObservation } from "./game-forward-observation.ts";
@@ -110,7 +110,7 @@ function hopClass(value: string | undefined) {
 function resolveClient(
   request: IncomingMessage,
   trusted: ProductionSite["trusted"],
-  mode: "strict" | "home" | "ingress" = "strict",
+  mode: "strict" | "passthrough" | "ingress" = "strict",
 ) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string")
@@ -141,18 +141,22 @@ function resolveClient(
   if (mode !== "ingress") {
     const index = trusted.findIndex((ranges) => inRange(ip, ranges));
     if (index !== -1) {
+      let pageRejection;
       if (
-        mode === "home" &&
+        mode === "passthrough" &&
         trusted.length === 2 &&
         index === 1 &&
         matches &&
         inRange(edge, cloudflare) &&
         inRange(ip, cloudflare)
-      )
-        return { ip, cloudflareClient: true };
+      ) {
+        pageRejection = publicPageRejection(request);
+        if (!pageRejection) return { ip, cloudflareClient: true };
+      }
       return {
         verifiedChain: true,
         reason: "proxy_range",
+        page_rejection: pageRejection,
         hop: "client",
         hop_class: hopClass(ip),
         cf_report: reported === undefined ? "missing" : matches ? "matched" : "conflicting",
@@ -208,17 +212,16 @@ export function proxyHeader(key: string) {
   return key.startsWith("x-forwarded-") || proxyHeaders.has(key);
 }
 
+function positiveQuality(param: string) {
+  if (!/^\s*q\s*=/u.test(param)) return true;
+  const quality = param.slice(param.indexOf("=") + 1).trim();
+  return /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/u.test(quality) && Number(quality) > 0;
+}
+
 function eventStreamOnly(accept: string | undefined) {
   if (!accept || accept.includes(",")) return false;
   const [media, ...parameters] = accept.toLowerCase().split(";");
-  return (
-    media?.trim() === "text/event-stream" &&
-    parameters.every((param) => {
-      if (!/^\s*q\s*=/u.test(param)) return true;
-      const quality = param.slice(param.indexOf("=") + 1).trim();
-      return /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/u.test(quality) && Number(quality) > 0;
-    })
-  );
+  return media?.trim() === "text/event-stream" && parameters.every(positiveQuality);
 }
 
 function headerSize(request: IncomingMessage, headers: OutgoingHttpHeaders) {
@@ -277,6 +280,60 @@ function gameHeaders(
     }
   }
   return headers;
+}
+
+const publicPages = new Set([
+  "/",
+  "/explore",
+  "/explore/community",
+  "/templates",
+  "/game",
+  "/game/explore",
+  ogsdBase,
+  ogsdBase + "/explore",
+]);
+const publicPageParameters = new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  "ref",
+  "lang",
+]);
+
+function allowsPublicHtml(accept: string | undefined) {
+  if (accept === undefined) return true;
+  const ranges = new Map<string, boolean>();
+  for (const entry of accept.toLowerCase().split(",")) {
+    const [media = "", ...parameters] = entry.split(";");
+    const range = media.trim();
+    if (range === "text/event-stream") return false;
+    if (range === "text/html" || range === "text/*" || range === "*/*")
+      ranges.set(range, ranges.get(range) !== false && parameters.every(positiveQuality));
+  }
+  return ranges.get("text/html") ?? ranges.get("text/*") ?? ranges.get("*/*") ?? false;
+}
+
+function publicPageRejection({ method, headers, url }: IncomingMessage) {
+  if (method !== "GET" && method !== "HEAD") return "method";
+  if (headers.upgrade !== undefined) return "upgrade";
+  if (headers.range !== undefined) return "range";
+  if (headers["transfer-encoding"] !== undefined || (headers["content-length"] ?? "0") !== "0")
+    return "body";
+  if (
+    (headers["sec-fetch-dest"] !== undefined && headers["sec-fetch-dest"] !== "document") ||
+    (headers["sec-fetch-mode"] !== undefined && headers["sec-fetch-mode"] !== "navigate")
+  )
+    return "fetch_metadata";
+  if (!url) return "path";
+  const query = url.indexOf("?");
+  if (!publicPages.has(query < 0 ? url : url.slice(0, query))) return "path";
+  if (query >= 0) {
+    for (const key of new URLSearchParams(url.slice(query)).keys())
+      if (!publicPageParameters.has(key)) return "query";
+  }
+  if (!allowsPublicHtml(headers.accept)) return "accept";
 }
 
 function documentNavigation({ method, headers, url }: IncomingMessage, origin: URL) {
@@ -401,10 +458,13 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     const log = beginSiteRequest(request, response);
     response.setHeader("X-OD-Request-Id", log.requestId);
     const client = request.socket;
-    const home = passthrough && !head && request.method === "GET" && request.url === "/";
     const resolved =
       "production" in config
-        ? resolveClient(request, config.production.trusted, home ? "home" : "strict")
+        ? resolveClient(
+            request,
+            config.production.trusted,
+            passthrough && !head ? "passthrough" : "strict",
+          )
         : siteClient(request, config.trusted);
     const ip = resolved.ip ?? (!production && !mount.testOverlay ? "0.0.0.0" : undefined);
     if (resolved.cloudflareClient)
@@ -430,6 +490,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           hop: resolved.hop,
           hop_class: resolved.hop_class,
           cf_report: resolved.cf_report,
+          page_rejection: mcp ? undefined : resolved.page_rejection,
           ...(log.detailed && { request_id: log.requestId }),
         }),
       );
