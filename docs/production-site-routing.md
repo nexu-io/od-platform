@@ -92,14 +92,32 @@ The gateway verifies the socket and each successive trusted hop from the
 right. It uses only the immediately preceding client address. Extra values
 to the left cannot select the client. Missing, malformed, unspecified,
 proxy-range or conflicting CF-Connecting-IP values normally cause a local 400.
+
+For passthrough-only HTTP `GET /` without a query or upgrade, the gateway can
+forward a Cloudflare egress address as the client. This requires exactly two
+configured hops, a verified socket and edge, and a matching CF-Connecting-IP.
+Both edge and client must be in the second group and in the
+[published Cloudflare ranges](https://www.cloudflare.com/ips/). The client
+must be outside the socket group. The snapshot in `game-full-site.ts` only
+constrains this exception. Review it alongside changes to the configured
+ranges. The gateway sends the canonical address in both rebuilt IP headers.
+The address may represent a shared Worker exit.
+
 In passthrough-only mode, HTTP GET, POST and DELETE on the exact `/mcp`
 path can reach OpenGame without a verified client IP. The socket and every
 configured proxy must still match. In that case the gateway strips client IP
 headers and leaves authentication, session validation and streaming to OpenGame.
-With HTTP observation enabled, `game_unknown_client_ip` for these requests
-includes the request ID and distinguishes a rejected `proxy_chain` from an
-`invalid_client`, `proxy_range` or `conflicting_client` forwarded without an IP.
 Upgrades and mounted sites retain the strict IP check.
+
+Each `game_unknown_client_ip` warning includes a reason (`proxy_chain`,
+`invalid_client`, `proxy_range` or `conflicting_client`), the failed `hop`
+(socket, forwarded header, proxy or client) and its `hop_class` (missing,
+empty, malformed, unspecified, IPv4 or IPv6, with a Cloudflare prefix for
+published ranges). For `proxy_range`, `cf_report` distinguishes a missing,
+matched or conflicting CF-Connecting-IP. Accepted Cloudflare home page
+clients emit `game_cloudflare_client_ip` with the address class. Both
+events include the request ID when HTTP observation is enabled. Neither
+event records an address or a raw header.
 
 Check the actual append behavior and approved ranges before enabling traffic.
 Do not use a catch-all range or the Test lane's hop count.

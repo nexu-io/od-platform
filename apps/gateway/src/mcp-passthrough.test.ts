@@ -44,11 +44,11 @@ it("distinguishes an unverified MCP client from an untrusted proxy", async () =>
     },
     chain,
   );
-  for (const [forwarded, reason] of [
-    ["192.0.2.10", "invalid_client"],
-    ["unknown, 192.0.2.10", "invalid_client"],
-    ["203.0.113.7, 192.0.2.10", "conflicting_client"],
-    [edge["x-forwarded-for"], "proxy_range"],
+  for (const [forwarded, reason, kind] of [
+    ["192.0.2.10", "invalid_client", "missing"],
+    ["unknown, 192.0.2.10", "invalid_client", "malformed"],
+    ["203.0.113.7, 192.0.2.10", "conflicting_client", "ipv4"],
+    [edge["x-forwarded-for"], "proxy_range", "ipv4"],
   ] as const) {
     const reply = await site.read("/mcp", { ...edge, "x-forwarded-for": forwarded });
     expect(reply.status).toBe(200);
@@ -57,6 +57,9 @@ it("distinguishes an unverified MCP client from an untrusted proxy", async () =>
       total: seen.length,
       request_id: reply.headers["x-od-request-id"],
       reason,
+      hop: "client",
+      hop_class: kind,
+      ...(reason === "proxy_range" && { cf_report: "matched" }),
     });
     const req = seen.at(-1)!;
     expect(req.headers["x-forwarded-proto"]).toBe("https");
@@ -83,8 +86,17 @@ it("distinguishes an unverified MCP client from an untrusted proxy", async () =>
 
 it("keeps IP rejection outside exact passthrough MCP HTTP requests", async () => {
   using site = await productionFixture(onlySite, undefined, undefined, chain);
-  for (const path of ["/", "/mcp/", "/mcp-ui", "/mcp/tools", "/oauth/token", "/motion/_svc/mcp"])
-    expect((await site.read(path, edge)).status).toBe(400);
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const path of ["/", "/mcp/", "/mcp-ui", "/mcp/tools", "/oauth/token", "/motion/_svc/mcp"]) {
+    const reply = await site.read(path, edge);
+    expect(reply.status).toBe(400);
+    expect(JSON.parse(String(warnings.mock.calls.at(-1)?.[0]))).toMatchObject({
+      reason: "proxy_range",
+      hop: "client",
+      hop_class: "ipv4",
+      request_id: reply.headers["x-od-request-id"],
+    });
+  }
   expect((await site.read("/mcp", edge, "PUT")).status).toBe(400);
   expect((await site.read("/mcp", { ...edge, host: "other.example" })).status).toBe(400);
   expect(

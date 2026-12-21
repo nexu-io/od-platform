@@ -694,10 +694,13 @@ it("pins ingress, ALB and Cloudflare positions before replacing both client IP h
     });
     expect(JSON.parse(result.data.toString())).toEqual([expected, expected]);
   }
+  const field = expect.any(String);
+  const fields = { request_id: field, reason: field, hop: field, hop_class: field };
   expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
     Array.from({ length: 8 }, (_, index) => ({
       event: "game_unknown_client_ip",
       total: index + 1,
+      ...fields,
     })),
   );
   const direct = await fixture(reflectIp, true, false, "10.0.0.0/8");

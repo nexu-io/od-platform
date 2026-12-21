@@ -15,7 +15,7 @@ import {
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
-import type { readGameFullSite } from "./env.ts";
+import { proxyRanges, type readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
 import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
@@ -68,50 +68,122 @@ function canonicalIp(ip: string | undefined) {
   }
 }
 
-function productionClient(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
+// Additional constraint on configured proxies, from https://www.cloudflare.com/ips/ (2026-12-21).
+const cloudflare = proxyRanges(
+  "Cloudflare",
+  [
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+    "2400:cb00::/32",
+    "2606:4700::/32",
+    "2803:f800::/32",
+    "2405:b500::/32",
+    "2405:8100::/32",
+    "2a06:98c0::/29",
+    "2c0f:f248::/32",
+  ].join(","),
+);
+
+function hopClass(value: string | undefined) {
+  if (value === undefined) return "missing";
+  if (!value) return "empty";
+  const ip = canonicalIp(value);
+  if (!ip) return "malformed";
+  if (ip === "0.0.0.0" || ip === "::") return "unspecified";
+  const family = isIP(ip) === 6 ? "ipv6" : "ipv4";
+  return inRange(ip, cloudflare) ? "cloudflare_" + family : family;
+}
+
+function resolveClient(
+  request: IncomingMessage,
+  trusted: ProductionSite["trusted"],
+  mode: "strict" | "home" | "ingress" = "strict",
+) {
   const forwarded = request.headers["x-forwarded-for"];
-  if (!trusted.length || typeof forwarded !== "string") return;
+  if (!trusted.length || typeof forwarded !== "string")
+    return { reason: "proxy_chain", hop: "forwarded", hop_class: "missing" };
   const chain = forwarded.split(",").map((value) => value.trim());
-  let hop = request.socket.remoteAddress;
-  for (const ranges of trusted) {
-    if (!inRange(hop, ranges)) return;
-    hop = chain.pop();
+  let candidate = request.socket.remoteAddress;
+  let edge;
+  for (const [index, ranges] of trusted.entries()) {
+    if (!inRange(candidate, ranges))
+      return {
+        reason: "proxy_chain",
+        hop: index === 0 ? "socket" : "proxy",
+        hop_class: hopClass(candidate),
+      };
+    edge = candidate;
+    candidate = chain.pop();
   }
-  const ip = canonicalIp(hop);
-  if (!ip || ip === "0.0.0.0" || ip === "::") return { reason: "invalid_client" };
-  if (trusted.some((ranges) => inRange(ip, ranges))) return { reason: "proxy_range" };
+  const ip = canonicalIp(candidate);
   const reported = request.headers["cf-connecting-ip"];
-  if (
-    reported !== undefined &&
-    (typeof reported !== "string" || canonicalIp(reported.trim()) !== ip)
-  )
-    return { reason: "conflicting_client" };
+  const matches = typeof reported === "string" && canonicalIp(reported.trim()) === ip;
+  if (!ip || (mode !== "ingress" && (ip === "0.0.0.0" || ip === "::")))
+    return {
+      verifiedChain: true,
+      reason: "invalid_client",
+      hop: "client",
+      hop_class: hopClass(candidate),
+    };
+  if (mode !== "ingress") {
+    const index = trusted.findIndex((ranges) => inRange(ip, ranges));
+    if (index !== -1) {
+      if (
+        mode === "home" &&
+        trusted.length === 2 &&
+        index === 1 &&
+        matches &&
+        inRange(edge, cloudflare) &&
+        inRange(ip, cloudflare)
+      )
+        return { ip, cloudflareClient: true };
+      return {
+        verifiedChain: true,
+        reason: "proxy_range",
+        hop: "client",
+        hop_class: hopClass(ip),
+        cf_report: reported === undefined ? "missing" : matches ? "matched" : "conflicting",
+      };
+    }
+  }
+  if (reported !== undefined && !matches)
+    return {
+      verifiedChain: true,
+      reason: "conflicting_client",
+      hop: "client",
+      hop_class: hopClass(ip),
+    };
+  if (ip === "0.0.0.0")
+    return { ip, reason: "invalid_client", hop: "client", hop_class: "unspecified" };
   return { ip };
 }
 
 export function productionIp(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
-  return productionClient(request, trusted)?.ip;
+  return resolveClient(request, trusted).ip;
+}
+
+function siteClient(request: IncomingMessage, trusted: Site["trusted"]) {
+  const { ingress, alb, cloudflare: edge } = trusted;
+  return ingress
+    ? resolveClient(request, [ingress, alb, edge], "ingress")
+    : resolveClient(request, [alb, edge]);
 }
 
 export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
-  if (!trusted.ingress) return productionIp(request, [trusted.alb, trusted.cloudflare]);
-  if (!inRange(request.socket.remoteAddress, trusted.ingress)) return;
-  const forwarded = request.headers["x-forwarded-for"];
-  if (typeof forwarded !== "string") return;
-  const chain = forwarded.split(",");
-  if (
-    !inRange(chain.at(-1)?.trim(), trusted.alb) ||
-    !inRange(chain.at(-2)?.trim(), trusted.cloudflare)
-  )
-    return;
-  const client = canonicalIp(chain.at(-3)?.trim());
-  const reported = request.headers["cf-connecting-ip"];
-  if (
-    reported !== undefined &&
-    (typeof reported !== "string" || canonicalIp(reported.trim()) !== client)
-  )
-    return;
-  return client;
+  return siteClient(request, trusted).ip;
 }
 
 const proxyHeaders = new Set([
@@ -329,11 +401,20 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     const log = beginSiteRequest(request, response);
     response.setHeader("X-OD-Request-Id", log.requestId);
     const client = request.socket;
-    const verifiedChain = production && productionClient(request, production.trusted);
-    const ip =
+    const home = passthrough && !head && request.method === "GET" && request.url === "/";
+    const resolved =
       "production" in config
-        ? verifiedChain?.ip
-        : (clientIp(request, config.trusted) ?? (mount.testOverlay ? undefined : "0.0.0.0"));
+        ? resolveClient(request, config.production.trusted, home ? "home" : "strict")
+        : siteClient(request, config.trusted);
+    const ip = resolved.ip ?? (!production && !mount.testOverlay ? "0.0.0.0" : undefined);
+    if (resolved.cloudflareClient)
+      console.log(
+        JSON.stringify({
+          event: "game_cloudflare_client_ip",
+          hop_class: hopClass(ip),
+          ...(log.detailed && { request_id: log.requestId }),
+        }),
+      );
     if (!ip || ip === "0.0.0.0") {
       unknownIpTotal++;
       const mcp =
@@ -345,14 +426,14 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         JSON.stringify({
           event: "game_unknown_client_ip",
           total: unknownIpTotal,
-          ...(mcp &&
-            log.detailed && {
-              request_id: log.requestId,
-              reason: verifiedChain?.reason ?? "proxy_chain",
-            }),
+          reason: resolved.reason,
+          hop: resolved.hop,
+          hop_class: resolved.hop_class,
+          cf_report: resolved.cf_report,
+          ...(log.detailed && { request_id: log.requestId }),
         }),
       );
-      if (!ip && (!mcp || !verifiedChain)) {
+      if (!ip && (!mcp || !resolved.verifiedChain)) {
         response.once("finish", () => log.record(400));
         response.writeHead(400).end();
         return;
