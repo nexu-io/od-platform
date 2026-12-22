@@ -248,7 +248,7 @@ it("forwards a signed OAuth POST from a Cloudflare IPv6 client", async () => {
     target,
     {
       host: new URL(studioSite.origin).host,
-      ...studioProof(key, target, "POST", client),
+      ...studioProof(key, target, "POST", "2A06:98C0:3600:0::103"),
     },
     "POST",
   );

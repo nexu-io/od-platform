@@ -133,12 +133,14 @@ function resolveClient(
   const reportedIp = typeof reported === "string" ? canonicalIp(reported.trim()) : undefined;
   const matches = !!ip && reportedIp === ip;
   const valid = ip && ip !== "0.0.0.0" && ip !== "::";
+  const proxy = valid ? trusted.findIndex((ranges) => inRange(ip, ranges)) : -1;
   const cfReport = reported === undefined ? "missing" : matches ? "matched" : "conflicting";
   if (
     (mode === "passthrough" || mode === "studio") &&
     trusted.length === 2 &&
     edge &&
-    inRange(edge, cloudflare)
+    inRange(edge, cloudflare) &&
+    (mode === "studio" || proxy === -1 || (proxy === 1 && inRange(ip, cloudflare)))
   ) {
     if (mode === "studio")
       return {
@@ -149,7 +151,7 @@ function resolveClient(
       };
     if (valid && matches) return { ip, cloudflareClient: !!inRange(ip, cloudflare) };
     return {
-      ip: edge,
+      ip: canonicalIp(edge),
       reason: !valid
         ? "invalid_client"
         : reported === undefined
@@ -167,7 +169,7 @@ function resolveClient(
       hop: "client",
       hop_class: hopClass(candidate),
     };
-  if (mode !== "ingress" && trusted.some((ranges) => inRange(ip, ranges)))
+  if (mode !== "ingress" && proxy !== -1)
     return {
       reason: "proxy_range",
       hop: "client",
@@ -476,7 +478,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
             ...(log.detailed && { request_id: log.requestId }),
           }),
         );
-      ip = signed;
+      ip = visitor;
     }
     if (studio ? inRange(ip, cloudflare) : resolved.cloudflareClient)
       console.log(

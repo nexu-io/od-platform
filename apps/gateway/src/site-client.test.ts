@@ -80,6 +80,31 @@ it("links the accepted Cloudflare client to the response when observation is ena
   });
 });
 
+it("rejects ALB and non-Cloudflare proxy clients but accepts public Cloudflare exits", async () => {
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const seen: string[] = [];
+  using site = await productionFixture(
+    forward,
+    undefined,
+    (req, res) => {
+      seen.push(String(req.headers["x-forwarded-for"]));
+      res.end();
+    },
+    chain,
+  );
+  for (const ip of ["127.0.0.1", "192.0.2.1"]) {
+    expect((await site.read("/", headers(ip))).status).toBe(400);
+    expect(JSON.parse(String(warnings.mock.calls.at(-1)?.[0]))).toMatchObject({
+      reason: "proxy_range",
+      hop: "client",
+      cf_report: "matched",
+    });
+  }
+  expect(seen).toEqual([]);
+  expect((await site.read("/oauth", headers(worker), "POST")).status).toBe(200);
+  expect(seen).toEqual([worker]);
+});
+
 it("keeps strict resolution outside two-hop Cloudflare passthrough", async () => {
   const client = headers(worker);
   using site = await productionFixture(forward, undefined, undefined, chain);
@@ -214,7 +239,7 @@ it("uses only the validated edge when client evidence is unusable", async () => 
     chain,
   );
   for (const value of ["", "garbage", "::", "::ffff:0.0.0.0", "0.0.0.0", "fe80::1%lo"]) {
-    const reply = await site.read("/oauth", headers(value, via), "POST");
+    const reply = await site.read("/oauth", headers(value, "2A06:98C0:0::2"), "POST");
     expect(reply.body).toBe(via);
     expect(JSON.parse(String(warnings.mock.calls.at(-1)?.[0]))).toMatchObject({
       event: "game_unknown_client_ip",

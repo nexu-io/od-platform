@@ -174,7 +174,9 @@ For passthrough-only HTTP and WebSocket requests through an ALB and a
 Cloudflare edge, the edge must match both the second configured group and
 the [published Cloudflare ranges](https://www.cloudflare.com/ips/) in
 `game-full-site.ts`. Review that snapshot when updating the configured
-ranges. A valid, specified client matching `CF-Connecting-IP` is forwarded
+ranges. The ordinary gateway rejects client addresses in the ALB group
+or in the second group outside the published Cloudflare ranges with
+`proxy_range`. A valid, specified client matching `CF-Connecting-IP` is forwarded
 even when it is a Cloudflare exit. Otherwise the ordinary gateway forwards
 the verified edge, the last X-Forwarded-For entry used by direct Game
 traffic with one trusted hop. Clients sharing an exit or edge can share
