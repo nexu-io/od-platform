@@ -48,17 +48,13 @@ function studioVerifier(value: string | undefined) {
       headers["x-forwarded-host"] !== publicHost ||
       headers["x-forwarded-proto"] !== "https" ||
       headers["x-original-uri"] !== request.url ||
-      headersDistinct["x-forwarded-for"]?.[0]?.split(",").length !== 2 ||
-      !headers["cf-connecting-ip"] ||
       headers["x-od-studio-hop"] !== "1" ||
       headers.forwarded !== undefined ||
       [
         "host",
         "x-forwarded-host",
-        "x-forwarded-for",
         "x-forwarded-proto",
         "x-original-uri",
-        "cf-connecting-ip",
         "origin",
         "cookie",
         "sec-fetch-site",

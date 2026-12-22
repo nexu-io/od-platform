@@ -130,7 +130,8 @@ function resolveClient(
   }
   const ip = canonicalIp(candidate);
   const reported = request.headers["cf-connecting-ip"];
-  const matches = !!ip && typeof reported === "string" && canonicalIp(reported.trim()) === ip;
+  const reportedIp = typeof reported === "string" ? canonicalIp(reported.trim()) : undefined;
+  const matches = !!ip && reportedIp === ip;
   const valid = ip && ip !== "0.0.0.0" && ip !== "::";
   const cfReport = reported === undefined ? "missing" : matches ? "matched" : "conflicting";
   if (
@@ -139,9 +140,16 @@ function resolveClient(
     edge &&
     inRange(edge, cloudflare)
   ) {
+    if (mode === "studio")
+      return {
+        verifiedStudioChain: true,
+        observedIp: ip,
+        reportedIp,
+        cloudflareClient: valid && matches ? !!inRange(ip, cloudflare) : undefined,
+      };
     if (valid && matches) return { ip, cloudflareClient: !!inRange(ip, cloudflare) };
     return {
-      ip: mode === "passthrough" ? edge : undefined,
+      ip: edge,
       reason: !valid
         ? "invalid_client"
         : reported === undefined
@@ -150,7 +158,7 @@ function resolveClient(
       hop: "client",
       hop_class: hopClass(candidate),
       cf_report: cfReport,
-      edgeFallback: mode === "passthrough",
+      edgeFallback: true,
     };
   }
   if (!ip || (mode !== "ingress" && !valid))
@@ -455,15 +463,25 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     let ip = resolved.ip ?? (!production && !mount.testOverlay ? "0.0.0.0" : undefined);
     if (studio) {
       response.setHeader("Cache-Control", "no-store");
-      const signed = ip && studio.verify(request);
-      if (!signed || canonicalIp(signed) !== ip) {
+      const signed = resolved.verifiedStudioChain ? studio.verify(request) : undefined;
+      const visitor = canonicalIp(signed);
+      if (!visitor || visitor === "0.0.0.0" || visitor === "::") {
         response.once("finish", () => log.record(403));
         response.writeHead(403).end();
         return;
       }
+      if (visitor !== resolved.observedIp || visitor !== resolved.reportedIp)
+        console.warn(
+          JSON.stringify({
+            event: "studio_client_ip_mismatch",
+            xff_matches: visitor === resolved.observedIp,
+            cf_matches: visitor === resolved.reportedIp,
+            ...(log.detailed && { request_id: log.requestId }),
+          }),
+        );
       ip = signed;
     }
-    if (resolved.cloudflareClient)
+    if (studio ? inRange(ip, cloudflare) : resolved.cloudflareClient)
       console.log(
         JSON.stringify({
           event: "game_cloudflare_client_ip",

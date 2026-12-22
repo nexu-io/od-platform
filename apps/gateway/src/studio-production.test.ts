@@ -105,21 +105,61 @@ it("keeps a future-dated nonce until the last valid second", async () => {
   expect((await site.read(target, proof)).status).toBe(403);
 });
 
-it("rejects a valid Router proof for another visitor on a consistent proxy chain", async () => {
-  using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
+it("trusts only the signed visitor after verifying the socket and rightmost edge", async () => {
+  using warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const seen: unknown[] = [];
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (req, res) => {
+      seen.push([
+        req.headers["x-forwarded-for"],
+        req.headers["x-real-ip"],
+        req.headers["cf-connecting-ip"],
+      ]);
+      res.end();
+    },
+    studioSite.proxyChain,
+  );
   const target = "/studio/";
-  const proof = signed(target);
   const other = "192.0.2.18";
-  expect(
-    (
-      await site.read(target, {
-        ...proof,
-        "cf-connecting-ip": other,
-        "x-forwarded-for": other + ", 172.64.32.10",
-      })
-    ).status,
-  ).toBe(403);
-  expect((await site.read(target, signed(target))).status).toBe(200);
+  const edge = "172.64.32.10";
+  for (const [chain, report] of [
+    [other + ", " + edge, other],
+    [visitor + ", " + edge, undefined],
+    [edge, visitor],
+    [other + ", " + visitor + ", " + edge, visitor],
+    ["malformed, " + edge, "malformed"],
+    ["::, " + edge, "::"],
+  ] as const) {
+    const proof: Record<string, string> = { ...signed(target), "x-forwarded-for": chain };
+    if (report === undefined) delete proof["cf-connecting-ip"];
+    else proof["cf-connecting-ip"] = report;
+    const before = seen.length;
+    for (const invalid of [
+      { ...proof, "x-od-studio-signature": "invalid" },
+      { ...proof, "x-od-studio-client-ip": other },
+    ])
+      expect((await site.read(target, invalid)).status).toBe(403);
+    expect(seen).toHaveLength(before);
+    warnings.mockClear();
+    expect((await site.read(target, proof)).status).toBe(200);
+    expect(seen).toHaveLength(before + 1);
+    expect(seen.at(-1)).toEqual([visitor, visitor, undefined]);
+    const xffMatches = chain.split(", ").at(-2) === visitor;
+    const cfMatches = report === visitor;
+    expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+      xffMatches && cfMatches
+        ? []
+        : [
+            {
+              event: "studio_client_ip_mismatch",
+              xff_matches: xffMatches,
+              cf_matches: cfMatches,
+            },
+          ],
+    );
+  }
 });
 
 it.each([
@@ -234,11 +274,13 @@ it("rejects absent, expired, replayed and mismatched proofs before reaching Game
     Object.fromEntries(missing),
     prior,
     proof(61),
-    { ...proof(), "x-forwarded-for": visitor + ", 172.64.32.10", "cf-connecting-ip": visitor },
+    { ...proof(), "x-od-studio-client-ip": visitor },
     { ...proof(), "x-forwarded-for": client + ", 192.0.2.1" },
-    { ...proof(), "x-forwarded-for": visitor + ", " + client + ", 172.64.32.10" },
-    { ...proof(), "x-forwarded-for": "172.64.32.10" },
-    { ...proof(), "x-forwarded-for": "::, 172.64.32.10", "cf-connecting-ip": "::" },
+    { ...proof(), "x-forwarded-for": "" },
+    ...["::", "0.0.0.0", "::ffff:0.0.0.0", "bad"].map((ip) => ({
+      host: new URL(studioSite.origin).host,
+      ...studioProof(key, target, "POST", ip),
+    })),
   ])
     expect((await site.read(target, headers, "POST")).status).toBe(403);
   expect(reached).not.toHaveBeenCalled();

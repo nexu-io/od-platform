@@ -60,9 +60,21 @@ lowercase hex nonce, method, public origin, gateway origin, raw path with query
 and visitor IP. Send `v2.<seconds>.<nonce>.<hex mac>` in `X-OD-Studio-Signature`.
 Nonce replay protection is per process, with no shared state across replicas. Send one `X-OD-Studio-Hop: 1`,
 `X-Forwarded-Host: open-design.ai`, `X-Forwarded-Proto: https` and the exact
-target in `X-Original-URI`. The socket peer must be the ALB. At the gateway
-`X-Forwarded-For` must contain the visitor followed by Cloudflare. The visitor
-must match both `CF-Connecting-IP` and the signed `X-OD-Studio-Client-IP`.
+target in `X-Original-URI`. The socket peer must be the ALB. The last
+`X-Forwarded-For` entry must be the Cloudflare edge appended by that ALB.
+The Router signs the visitor IP from the incoming `CF-Connecting-IP` and sends
+it as `X-OD-Studio-Client-IP`. The gateway requires a valid, specified signed
+address. It uses earlier X-Forwarded-For entries and the origin-facing
+CF-Connecting-IP only for diagnostics.
+
+Keep the proof confidential through the Router, edge, ALB and gateway.
+Anyone who obtains a valid proof and can reach the origin through both
+trusted hops can reuse it from a different address within the clock window
+on a replica that has not seen its nonce. A process restart also loses nonce
+history. The MAC binds method, origins, raw target and visitor, but does
+not cover the body or cookies. Router proof authenticates the forwarding
+decision. Game must still validate sessions, permissions and request bodies.
+Do not expose proof headers to browsers or log them.
 
 Only `/studio` and its descendants reach
 `http://opengame-api.opengame.svc.cluster.local:80`. This includes
@@ -170,11 +182,12 @@ a rate limit. The gateway removes incoming IP headers before rebuilding
 X-Forwarded-For and X-Real-IP. Near the header limit it may omit the
 redundant X-Real-IP on the ordinary host.
 
-Studio requires the matched visitor and a valid Router signature for that
-same IP. It never substitutes the edge. The same-zone Router signs the
-incoming CF-Connecting-IP and sets X-Real-IP to it for the Worker
-subrequest. Cloudflare uses that value to populate CF-Connecting-IP.
-Mounted sites and other proxy topologies retain strict client validation.
+Studio uses only the signed visitor after verifying both hops. It never
+substitutes the edge. If either the preceding X-Forwarded-For entry or
+CF-Connecting-IP is absent, invalid or different from the signed address,
+`studio_client_ip_mismatch` records two booleans, `xff_matches` and
+`cf_matches`, once per accepted request. Mounted sites and other proxy
+topologies retain strict client validation.
 
 `game_cloudflare_client_ip` identifies a forwarded Cloudflare visitor.
 `game_unknown_client_ip` includes the failed hop, address class and reason.

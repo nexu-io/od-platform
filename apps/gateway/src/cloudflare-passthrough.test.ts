@@ -88,15 +88,11 @@ it.each([false, true])(
             };
             if (report === undefined) delete headers["cf-connecting-ip"];
             else headers["cf-connecting-ip"] = report;
-            const rejected = studio && report !== ip;
             const previous = seen.length;
             const code = await status(site.start(target, headers, method));
-            expect([code, seen.length - previous]).toEqual(
-              rejected ? [403, 0] : [upgrade ? 101 : 200, 1],
-            );
-            if (rejected) continue;
+            expect([code, seen.length - previous]).toEqual([upgrade ? 101 : 200, 1]);
             const received = seen.at(-1)!;
-            const expected = report === ip ? ip : edge;
+            const expected = studio || report === ip ? ip : edge;
             expect(received.url).toBe(target);
             expect(received.method).toBe(method);
             expect(received.headersDistinct["x-forwarded-for"]).toEqual([expected]);
