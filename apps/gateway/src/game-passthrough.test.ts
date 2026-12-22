@@ -19,6 +19,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("strips an untrusted public origin on the ordinary host", async () => {
+  using site = await productionFixture(onlySite, undefined, (req, res) =>
+    res.end(req.headers["x-od-public-origin"] ?? "absent"),
+  );
+  expect(
+    await site.read("/studio/auth/session", { "x-od-public-origin": "https://open-design.ai" }),
+  ).toMatchObject({ status: 200, body: "absent" });
+});
+
 it("passes long raw paths and queries to the same handler as a direct request", async () => {
   using game = await siteUpstream((req, res) => res.writeHead(404).end(req.url));
   using site = await productionFixture(onlySite, undefined, game);

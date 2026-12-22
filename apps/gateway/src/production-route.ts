@@ -70,6 +70,7 @@ export function passthroughOnly(site: ProductionSite) {
 }
 
 export function productionRoute(request: IncomingMessage, site: ProductionSite, upgrade: boolean) {
+  if (site.studio) return site.studio.route(request, upgrade);
   const bases = [
     "/healthz",
     "/readyz",

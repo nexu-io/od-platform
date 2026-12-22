@@ -1,3 +1,4 @@
+import { sameSiteRouter } from "./studio-passthrough.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
 import { BlockList, isIP } from "node:net";
@@ -700,7 +701,14 @@ export function proxyRanges(name: string, value: string | undefined) {
   return trusted;
 }
 
+declare const OD_STUDIO_ONLY: boolean;
+export const studioGateway =
+  typeof OD_STUDIO_ONLY === "undefined" ? process.env.OD_STUDIO_GATEWAY === "1" : OD_STUDIO_ONLY;
+
 export function readProductionSite() {
+  if ((process.env.OD_STUDIO_SAME_SITE_ENABLED ?? "0") !== (studioGateway ? "1" : "0"))
+    throw new Error("Invalid OD_STUDIO_SAME_SITE_ENABLED for gateway build");
+  const studio = studioGateway ? sameSiteRouter(process.env) : undefined;
   const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
     process.env;
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
@@ -763,6 +771,7 @@ export function readProductionSite() {
       media?.every(isMotionMediaOrigin) && {
         motionMediaOrigins: media,
       }),
+    ...(studio && { studio }),
     ...(test && { test: true as const }),
     ...(accountRollout && { accountRollout: true as const }),
     motion,

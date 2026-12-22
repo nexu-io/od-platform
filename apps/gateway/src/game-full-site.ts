@@ -198,6 +198,7 @@ const proxyHeaders = new Set([
   "cf-pseudo-ipv4",
   "true-client-ip",
   "x-original-host",
+  "x-od-public-origin",
   "x-host",
   "x-client-ip",
   "x-real-ip",
@@ -247,6 +248,7 @@ function gameHeaders(
   upgrade: boolean,
   ip: string | undefined,
   passthrough: boolean,
+  studio: ProductionSite["studio"],
 ) {
   const headers = endToEnd(request);
   for (const key of Object.keys(headers)) if (proxyHeader(key)) delete headers[key];
@@ -258,9 +260,20 @@ function gameHeaders(
     headers["x-forwarded-for"] = ip;
     headers["x-real-ip"] = ip;
   }
-  const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
-  if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
-  else delete headers.cookie;
+  if (studio) {
+    for (const key of Object.keys(headers))
+      if (
+        key.startsWith("x-od-studio-") ||
+        key.startsWith("x-original-") ||
+        key.startsWith("x-od-canary-")
+      )
+        delete headers[key];
+    headers["x-od-public-origin"] = studio.publicOrigin;
+  } else {
+    const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
+    if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
+    else delete headers.cookie;
+  }
   if (upgrade) {
     delete headers["content-length"];
     headers.connection = "Upgrade";
@@ -269,7 +282,7 @@ function gameHeaders(
   if (!passthrough) return headers;
   const stream = !upgrade && eventStreamOnly(request.headers.accept);
   if (stream) headers["accept-encoding"] = "identity";
-  if (headerSize(request, headers) >= maxHeaderSize) {
+  if (!studio && headerSize(request, headers) >= maxHeaderSize) {
     delete headers["x-forwarded-host"];
     delete headers["x-forwarded-port"];
     delete headers["x-real-ip"];
@@ -391,6 +404,7 @@ function pipeGameResponse(
   response: ServerResponse,
   isolate: boolean,
   passthrough: boolean,
+  studio: boolean,
 ) {
   const status = incoming.statusCode ?? 502;
   const headers = endToEnd(incoming, isolate);
@@ -402,6 +416,12 @@ function pipeGameResponse(
     const control = incoming.headers["cache-control"];
     if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
       headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
+  }
+  if (studio) {
+    headers["cache-control"] = "no-store";
+    delete headers["cdn-cache-control"];
+    delete headers["cloudflare-cdn-cache-control"];
+    delete headers["access-control-max-age"];
   }
   response.writeHead(status, headers);
   response.flushHeaders();
@@ -433,7 +453,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
   const { upstream, mount } = config;
   const production = "production" in config ? config.production : undefined;
   const passthrough = !!production && passthroughOnly(production);
-  const isolate = !!production || !!mount.testOverlay;
+  const studio = production?.studio;
+  const isolate = !studio && (!!production || !!mount.testOverlay);
   function destinationFor(request: IncomingMessage, upgrade: boolean) {
     if (mount.testOverlay) {
       if (!upgrade && overlayProbe(request)) return "shell";
@@ -444,7 +465,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       ? productionRoute(request, production, upgrade)
       : gameFullSiteRoute(request.url ?? "", mount);
   }
-  const origin = new URL(mount.exitOrigin);
+  const origin = new URL(studio?.origin ?? mount.exitOrigin);
   const secure = upstream.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
   // Retire free sockets before Game's five-second cutoff even without a Keep-Alive hint.
@@ -463,10 +484,20 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         ? resolveClient(
             request,
             config.production.trusted,
-            passthrough && !head ? "passthrough" : "strict",
+            passthrough && !head && !studio ? "passthrough" : "strict",
           )
         : siteClient(request, config.trusted);
-    const ip = resolved.ip ?? (!production && !mount.testOverlay ? "0.0.0.0" : undefined);
+    let ip = resolved.ip ?? (!production && !mount.testOverlay ? "0.0.0.0" : undefined);
+    if (studio) {
+      response.setHeader("Cache-Control", "no-store");
+      const signed = ip && studio.verify(request);
+      if (!signed || canonicalIp(signed) !== ip) {
+        response.once("finish", () => log.record(403));
+        response.writeHead(403).end();
+        return;
+      }
+      ip = signed;
+    }
     if (resolved.cloudflareClient)
       console.log(
         JSON.stringify({
@@ -500,11 +531,11 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         return;
       }
     }
-    const navigation = !head && documentNavigation(request, origin);
+    const navigation = !studio && !head && documentNavigation(request, origin);
     const options = {
       path: request.url,
       method: request.method,
-      headers: gameHeaders(request, origin, !!head, ip, passthrough),
+      headers: gameHeaders(request, origin, !!head, ip, passthrough, studio),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     };
     let reply: IncomingMessage | null = null;
@@ -646,7 +677,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       observation.headers();
       noteGameForward(response, reply, observation);
       response.sendDate = false;
-      pipeGameResponse(incoming, response, isolate, passthrough);
+      pipeGameResponse(incoming, response, isolate, passthrough, !!studio);
     }
     if (head) {
       const disconnect = () => client.destroy();
