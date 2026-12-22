@@ -207,10 +207,16 @@ no signature header, `invalid_client` indicates missing or malformed visitor
 input or a verified unspecified address, and `invalid_proof` covers other
 verification failures. The client class describes supplied input only.
 
-Each listener logs the first rejection per status, reason, hop and address
-class, then suppresses repeats for 60 seconds. This keeps unsigned scans
-from flooding logs while surfacing a new failure class immediately. Samples
-cannot measure total volume. No URL, cookie, signature or IP is included.
+Each listener starts a 60-second window on its first rejection. It logs
+one sample per status, reason, hop and address class in that window. At
+the end, even if traffic stops, it emits one `site_rejection_summary` per
+status, reason and hop across all address classes. Sum `total` on summary
+events alone for rejection volume. `suppressed` counts requests without
+a sample and is already included in `total`. For example, 100 unsigned
+requests in two address classes yield two samples and one summary with
+`total` 100 and `suppressed` 98. Windows are local to each listener and
+a process exit can discard the current window. Neither event includes
+a URL, cookie, signature or IP.
 
 With HTTP observation enabled, correlate events by `request_id`. Local
 rejection logs include `route_namespace` and `cloudflare_egress` when the

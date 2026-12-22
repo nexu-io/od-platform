@@ -132,7 +132,19 @@ it("samples Studio rejections by failure class and emits only safe fields", asyn
     "unspecified",
   );
   clock.mockReturnValue(60_001);
-  await check(unsigned, "missing_signature", "client", "ipv4");
+  warnings.mockClear();
+  const next = await site.read(target, unsigned);
+  expect(warnings).toHaveBeenCalledTimes(5);
+  expect(JSON.parse(String(warnings.mock.calls[0]?.[0]))).toMatchObject({
+    event: "site_rejection_summary",
+    reason: "missing_signature",
+    total: 2,
+    suppressed: 1,
+  });
+  expect(JSON.parse(String(warnings.mock.calls[4]?.[0]))).toMatchObject({
+    event: "site_request_rejected",
+    request_id: next.headers["x-od-request-id"],
+  });
 });
 
 it("keeps a future-dated nonce until the last valid second", async () => {
