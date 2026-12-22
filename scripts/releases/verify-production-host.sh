@@ -15,32 +15,7 @@ case "$DESTINATION" in
 esac
 
 git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
-query=$(cat <<'GRAPHQL'
-  query($oid: GitObjectID!) {
-    repository(owner:"nexu-io", name:"od-platform") {
-      object(oid:$oid) { ... on Commit {
-        associatedPullRequests(first:100) {
-          nodes {
-            merged baseRefName mergeCommit { oid } headRefOid reviewDecision
-            latestOpinionatedReviews(first:100, writersOnly:true) {
-              pageInfo { hasNextPage }
-              nodes { state commit { oid } }
-            }
-          }
-        }
-      } }
-    }
-  }
-GRAPHQL
-)
-gh api graphql -f oid="$SOURCE" -f query="$query" | jq -e --arg sha "$SOURCE" '
-    .errors == null and any(.data.repository.object.associatedPullRequests.nodes[];
-      .headRefOid as $head | ($head | test("^[0-9a-f]{40}$")) and
-      .merged == true and .baseRefName == "main" and .mergeCommit.oid == $sha and
-      (.reviewDecision == "APPROVED" or .reviewDecision == null) and
-      .latestOpinionatedReviews.pageInfo.hasNextPage == false and
-      all(.latestOpinionatedReviews.nodes[]; .state != "CHANGES_REQUESTED") and
-      any(.latestOpinionatedReviews.nodes[]; .state == "APPROVED" and .commit.oid == $head))' >/dev/null
+bash scripts/releases/verify-main-approval.sh "$SOURCE"
 
 run="$api/actions/runs/$BUILD_RUN"
 attempt="$run/attempts/$BUILD_ATTEMPT"
@@ -77,12 +52,7 @@ unzip -p "$work/receipt.zip" receipt.json > "$work/receipt.json"
 
 source scripts/lib/verify-attestation.sh
 verify_attestation "oci://$image@$DIGEST" production-gateway "$SOURCE" "$work/provenance.json"
-jq -e --arg url "https://github.com/$repo/actions/runs/$BUILD_RUN/attempts/$BUILD_ATTEMPT" '
-  any(.[].verificationResult.statement.predicate;
-    .runDetails.metadata.invocationId == $url and
-    .buildDefinition.externalParameters.workflow.path == ".github/workflows/publish-gateway-image.yml" and
-    .buildDefinition.internalParameters.github.event_name == "workflow_dispatch" and
-    .buildDefinition.internalParameters.github.repository_id == "1482228800")' "$work/provenance.json" >/dev/null
+verify_gateway_run "$work/provenance.json" "$BUILD_RUN" "$BUILD_ATTEMPT"
 
 docker buildx imagetools inspect "$tag" --raw > "$work/tag-manifest"
 test "sha256:$(sha256sum "$work/tag-manifest" | cut -d' ' -f1)" = "$DIGEST"

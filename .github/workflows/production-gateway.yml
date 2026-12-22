@@ -5,11 +5,17 @@ on:
 
 permissions: {}
 
+env:
+  STUDIO_SOURCE: ${{ github.event.inputs.studio_source }}
+  LOCAL_IMAGE: ${{ github.event.inputs.studio_source && 'production-studio' || 'production-host' }}:${{ github.sha }}
+
 jobs:
   build:
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' && github.event.inputs.production_host == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      ((github.event.inputs.production_host == 'true' && !github.event.inputs.studio_source) ||
+       (github.event.inputs.production_host == 'false' && github.event.inputs.studio_source == github.sha)) &&
       github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -28,19 +34,31 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          extra=()
+          if [[ -n "$STUDIO_SOURCE" ]]; then
+            source scripts/releases/studio-gateway.sh
+            arg=$(studio_build_arg)
+            extra=(--build-arg "$arg" --label ai.open-design.gateway=production-studio)
+          fi
           git archive "$GITHUB_SHA" | docker buildx build --platform linux/amd64 --target runtime \
-            --build-arg OD_PROD_REMOTE_HOST=1 --build-arg "OD_PLATFORM_SOURCE=$GITHUB_SHA" \
+            --build-arg OD_PROD_REMOTE_HOST=1 "${extra[@]}" --build-arg "OD_PLATFORM_SOURCE=$GITHUB_SHA" \
             --label org.opencontainers.image.source=https://github.com/nexu-io/od-platform \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --load --tag "production-host:$GITHUB_SHA" -
+            --load --tag "$LOCAL_IMAGE" -
+          if [[ -n "$STUDIO_SOURCE" ]]; then
+            container=$(docker create "$LOCAL_IMAGE")
+            trap 'docker rm "$container" >/dev/null' EXIT
+            docker cp "$container:/app/dist/main.mjs" "$RUNNER_TEMP/gateway.mjs"
+            studio_verify_bundle "$RUNNER_TEMP/gateway.mjs"
+          fi
           archive="$RUNNER_TEMP/production-host.tar"
-          docker save "production-host:$GITHUB_SHA" -o "$archive"
+          docker save "$LOCAL_IMAGE" -o "$archive"
           echo "archive=$(sha256sum "$archive" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "runtime=$(docker image inspect "production-host:$GITHUB_SHA" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+          echo "runtime=$(docker image inspect "$LOCAL_IMAGE" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: production-host-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.STUDIO_SOURCE && 'production-studio' || 'production-host' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/production-host.tar
           if-no-files-found: error
           retention-days: 1
@@ -49,7 +67,9 @@ jobs:
     needs: build
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' && github.event.inputs.production_host == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      ((github.event.inputs.production_host == 'true' && !github.event.inputs.studio_source) ||
+       (github.event.inputs.production_host == 'false' && github.event.inputs.studio_source == github.sha)) &&
       github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -81,8 +101,17 @@ jobs:
           archive="$RUNNER_TEMP/runtime/production-host.tar"
           test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$ARCHIVE_SHA"
           docker load -i "$archive"
-          test "$(docker image inspect "production-host:$GITHUB_SHA" --format '{{.Id}}')" = "$RUNTIME_ID"
-          tag="$IMAGE:prod-host-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(docker image inspect "$LOCAL_IMAGE" --format '{{.Id}}')" = "$RUNTIME_ID"
+          if [[ -n "$STUDIO_SOURCE" ]]; then
+            test "$STUDIO_SOURCE" = "$GITHUB_SHA"
+            docker image inspect "$RUNTIME_ID" | jq -e --arg sha "$GITHUB_SHA" '
+              .[0] | .Os == "linux" and .Architecture == "amd64" and
+              .Config.Labels["ai.open-design.gateway"] == "production-studio" and
+              .Config.Labels["org.opencontainers.image.revision"] == $sha' >/dev/null
+            tag="$IMAGE:prod-studio-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          else
+            tag="$IMAGE:prod-host-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fi
           docker tag "$RUNTIME_ID" "$tag"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$tag" | tee "$RUNNER_TEMP/production-push.log"
@@ -93,7 +122,12 @@ jobs:
           container=$(docker create "$IMAGE@$digest")
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "$container:/app/shell" "$RUNNER_TEMP/shell"
-          bash scripts/releases/production-host-receipt.sh "$RUNNER_TEMP/shell" "$tag" "$digest" "$GITHUB_SHA" > "$RUNNER_TEMP/receipt.json"
+          if [[ -n "$STUDIO_SOURCE" ]]; then
+            source scripts/releases/studio-gateway.sh
+            studio_receipt "$RUNNER_TEMP/shell" "$tag" "$digest" > "$RUNNER_TEMP/receipt.json"
+          else
+            bash scripts/releases/production-host-receipt.sh "$RUNNER_TEMP/shell" "$tag" "$digest" "$GITHUB_SHA" > "$RUNNER_TEMP/receipt.json"
+          fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -106,10 +140,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
+          set -euo pipefail
           source scripts/lib/verify-attestation.sh
-          verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"
+          if [[ -n "$STUDIO_SOURCE" ]]; then
+            verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA" "$RUNNER_TEMP/provenance.json"
+            verify_gateway_run "$RUNNER_TEMP/provenance.json" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            echo "Studio gateway: \`$IMAGE@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: production-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.STUDIO_SOURCE && 'studio-receipt' || 'production-receipt' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/receipt.json
           if-no-files-found: error

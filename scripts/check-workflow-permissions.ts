@@ -26,6 +26,7 @@ const writes = new Map<string, string[]>([
   ["production-gateway.yml/publish", publish],
   ["site-merge-gateway.yml/publish", publish],
   ["publish-gateway-image.yml/production", publish],
+  ["publish-gateway-image.yml/production-studio", publish],
   ["ogsd-gateway.yml/publish", publish],
   ["ogsd-gateway.yml/archive", oidc],
   ["publish-gateway-image.yml/ogsd", publish],
@@ -38,6 +39,7 @@ const writes = new Map<string, string[]>([
   ["release.yml/publish", oidc],
 ]);
 const reads = new Map<string, string[]>([
+  ["publish-gateway-image.yml/review-studio", ["pull-requests"]],
   ["site-merge-gateway.yml/build", ["pull-requests"]],
   ["register-production-host.yml/verify", ["actions", "pull-requests", "attestations", "packages"]],
   ["site-merge-gateway.yml/publish", ["pull-requests"]],
@@ -73,6 +75,7 @@ const calls = new Map([
   ["publish-gateway-image.yml/archive-bootstrap", "archive-gateway-assets.yml"],
   ["ogsd-gateway.yml/archive", "archive-gateway-assets.yml"],
   ["publish-gateway-image.yml/production", "production-gateway.yml"],
+  ["publish-gateway-image.yml/production-studio", "production-gateway.yml"],
   ["publish-gateway-image.yml/ogsd", "ogsd-gateway.yml"],
   ["publish-gateway-image.yml/release", "gateway-release.yml"],
   ["publish-design-test.yml/publish", "publish-design-test-artifacts.yml"],

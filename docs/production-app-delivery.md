@@ -47,7 +47,7 @@ trust policy. Use temporary sessions and a separate role for each operation.
 ## Build the host from a reviewed platform commit
 
 In **Publish gateway image**, manually select `main` and set only
-`production_host=true`. Turn off `compose_motion` (which defaults on), OGSD,
+`production_host=true`. Turn off `compose_motion`, OGSD,
 remote Test, fixed Test registration, Orbit registration and bootstrap.
 Mixed modes fail before publication. A push to main never selects this job.
 
@@ -87,6 +87,61 @@ together. Extract `/app/shell` from that exact image for activation. Use the
 deployed manifest digest for `OD_RELEASE_DIGEST` and `--x-od-release`.
 The CLI and gateway encode it losslessly as `prod-sha256-<hex>` in the schema
 2 rollout ID, including in audit entries. Status reports the HTTP digest form.
+
+## Build the dedicated production Studio gateway
+
+Use **Publish gateway image** on `main` after the dedicated Studio runtime
+([#438](https://github.com/nexu-io/od-platform/pull/438)) and this workflow
+are both on the reviewed main commit. Use the standalone main port of the runtime.
+A feature branch SHA cannot be published here.
+Confirm the approved 40-character lowercase SHA is still the main tip and that
+the approval covers publishing the Studio image. Do not substitute the current tip
+automatically if it changes.
+
+After approval, set `APPROVED_PLATFORM_SHA` to that exact commit and run:
+
+```sh
+gh workflow run publish-gateway-image.yml --repo nexu-io/od-platform --ref main \
+  -f studio_source="${APPROVED_PLATFORM_SHA:?}" -f compose_motion=false \
+  -f production_host=false -f ogsd_game_host=false -f test_remote_host=false \
+  -f register_orbit=false -f register_fixed_test=false -f bootstrap_fixed_test=false
+```
+
+All manual switches default off. Main pushes still compose Motion. For a
+manual composed image select `compose_motion=true` explicitly. An empty
+`studio_source` with all switches off selects the ordinary standalone image.
+A nonempty `studio_source` requires a merged main PR with approval on its final
+head and no outstanding change request. The read-only review job precedes
+`production-studio`. Production build authorization is a separate operator check.
+The workflow rejects mixed modes and
+mismatched revisions. Before building it checks for the Studio Dockerfile
+argument. It builds the `runtime` target for `linux/amd64` with
+`OD_PROD_REMOTE_HOST=1`, `OD_STUDIO_GATEWAY=1` and `OD_PLATFORM_SOURCE=<sha>`.
+The build checks the compiled gateway for the production verifier and rejects
+the Test bundle. The publisher rechecks the main tip, verifies the archive and
+runtime ID, Linux/amd64 image metadata, Studio label and revision, and pushes only
+`ghcr.io/nexu-io/od-platform-gateway:prod-studio-<sha>-<run>-<attempt>`.
+It pulls the digest, checks the shared files, and verifies build provenance
+for this exact run and attempt.
+No signing key or Orbit credentials are required.
+
+Keep the successful `production-studio / build` and `production-studio / publish`
+run, the digest in the summary and `studio-receipt-<run>-<attempt>/receipt.json`.
+Discard results from incomplete runs. For a separately approved registration:
+
+1. Match the dispatch SHA, run, attempt and tag to the receipt. Verify the digest
+   against the tag and the GitHub attestation for `production-gateway.yml` at
+   that main SHA and the original run attempt. Use the immutable
+   `release.artifact.uri` ending in `@sha256:…`.
+2. Confirm that `destination` is `od-platform-gateway-studio` and resolve its
+   dedicated production Orbit application ID with the platform owner. Stop if it
+   is absent, shared, or targets another release. Verify its registration and
+   deployment policies before proceeding.
+3. The receipt's `release` object contains `sourceRef`, `sourceSha`, `buildId`,
+   `buildUrl` and the container `artifact`. The separate registration owner adds
+   the verified `appId` after approval. This workflow never contacts Orbit or
+   deploys. Never pass this receipt to **Register production gateway host**,
+   Cover, fixed Test or the sm Test registration path.
 
 ## Reader configuration
 
