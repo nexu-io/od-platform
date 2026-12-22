@@ -47,7 +47,7 @@ trust policy. Use temporary sessions and a separate role for each operation.
 ## Build the host from a reviewed platform commit
 
 In **Publish gateway image**, manually select `main` and set only
-`production_host=true`. Turn off `compose_motion` (which defaults on), OGSD,
+`production_host=true`. Turn off `compose_motion`, OGSD,
 remote Test, fixed Test registration, Orbit registration and bootstrap.
 Mixed modes fail before publication. A push to main never selects this job.
 
@@ -92,8 +92,8 @@ The CLI and gateway encode it losslessly as `prod-sha256-<hex>` in the schema
 
 Use **Publish gateway image** on `main` after the dedicated Studio runtime
 ([#433](https://github.com/nexu-io/od-platform/pull/433)) and this workflow
-are both on the reviewed main commit. Integrate the runtime via the site-merge
-branch or port it to main first. A feature branch SHA cannot be published here.
+are both on the reviewed main commit. Use the standalone main port of the runtime.
+A feature branch SHA cannot be published here.
 Confirm the approved 40-character lowercase SHA is still the main tip and that
 the approval covers publishing the Studio image. Do not substitute the current tip
 automatically if it changes.
@@ -107,16 +107,22 @@ gh workflow run publish-gateway-image.yml --repo nexu-io/od-platform --ref main 
   -f register_orbit=false -f register_fixed_test=false -f bootstrap_fixed_test=false
 ```
 
-A nonempty `studio_source` selects only `production-studio`. An empty field
-keeps the existing publication modes. The workflow rejects mixed modes and
+All manual switches default off. Main pushes still compose Motion. For a
+manual composed image select `compose_motion=true` explicitly. An empty
+`studio_source` with all switches off selects the ordinary standalone image.
+A nonempty `studio_source` requires a merged main PR with approval on its final
+head and no outstanding change request. The read-only review job precedes
+`production-studio`. Production build authorization is a separate operator check.
+The workflow rejects mixed modes and
 mismatched revisions. Before building it checks for the Studio Dockerfile
 argument. It builds the `runtime` target for `linux/amd64` with
 `OD_PROD_REMOTE_HOST=1`, `OD_STUDIO_GATEWAY=1` and `OD_PLATFORM_SOURCE=<sha>`.
 The build checks the compiled gateway for the production verifier and rejects
 the Test bundle. The publisher rechecks the main tip, verifies the archive and
-runtime ID, and pushes only
+runtime ID, Linux/amd64 image metadata, Studio label and revision, and pushes only
 `ghcr.io/nexu-io/od-platform-gateway:prod-studio-<sha>-<run>-<attempt>`.
-It pulls the digest, checks the shared files, and verifies build provenance.
+It pulls the digest, checks the shared files, and verifies build provenance
+for this exact run and attempt.
 No signing key or Orbit credentials are required.
 
 Keep the successful `production-studio / build` and `production-studio / publish`

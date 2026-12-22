@@ -39,6 +39,7 @@ const writes = new Map<string, string[]>([
   ["release.yml/publish", oidc],
 ]);
 const reads = new Map<string, string[]>([
+  ["publish-gateway-image.yml/review-studio", ["pull-requests"]],
   ["site-merge-gateway.yml/build", ["pull-requests"]],
   ["register-production-host.yml/verify", ["actions", "pull-requests", "attestations", "packages"]],
   ["site-merge-gateway.yml/publish", ["pull-requests"]],

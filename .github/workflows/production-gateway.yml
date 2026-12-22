@@ -104,6 +104,10 @@ jobs:
           test "$(docker image inspect "$LOCAL_IMAGE" --format '{{.Id}}')" = "$RUNTIME_ID"
           if [[ -n "$STUDIO_SOURCE" ]]; then
             test "$STUDIO_SOURCE" = "$GITHUB_SHA"
+            docker image inspect "$RUNTIME_ID" | jq -e --arg sha "$GITHUB_SHA" '
+              .[0] | .Os == "linux" and .Architecture == "amd64" and
+              .Config.Labels["ai.open-design.gateway"] == "production-studio" and
+              .Config.Labels["org.opencontainers.image.revision"] == $sha' >/dev/null
             tag="$IMAGE:prod-studio-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           else
             tag="$IMAGE:prod-host-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -138,9 +142,12 @@ jobs:
         run: |
           set -euo pipefail
           source scripts/lib/verify-attestation.sh
-          verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"
           if [[ -n "$STUDIO_SOURCE" ]]; then
+            verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA" "$RUNNER_TEMP/provenance.json"
+            verify_gateway_run "$RUNNER_TEMP/provenance.json" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             echo "Studio gateway: \`$IMAGE@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

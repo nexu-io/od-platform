@@ -6,7 +6,7 @@ on:
       compose_motion:
         description: Compose the pinned Motion package into the gateway image
         type: boolean
-        default: true
+        default: false
       register_orbit:
         description: Register the composed main image for temporary gr-a lanes
         type: boolean
@@ -89,7 +89,28 @@ jobs:
           echo "Studio requires the approved main SHA and all other modes off" >&2
           exit 1
 
+  review-studio:
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.studio_source && inputs.studio_source == github.sha &&
+      !inputs.production_host && !inputs.compose_motion && !inputs.ogsd_game_host && !inputs.test_remote_host &&
+      !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a reviewed main merge before building Studio
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/releases/verify-main-approval.sh "$GITHUB_SHA"
+
   production-studio:
+    needs: review-studio
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' && inputs.studio_source && inputs.studio_source == github.sha &&

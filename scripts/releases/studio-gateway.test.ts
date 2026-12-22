@@ -18,6 +18,16 @@ it("isolates Studio from host, Test, composition, bootstrap and registration", (
   const { on, jobs } = parse(caller);
   expect(on.workflow_dispatch.inputs.studio_source).toMatchObject({ type: "string", default: "" });
   const studio = jobs["production-studio"];
+  expect(studio.needs).toBe("review-studio");
+  const review = jobs[studio.needs];
+  expect(review.if).toBe(studio.if);
+  expect(review.permissions).toEqual({ contents: "read", "pull-requests": "read" });
+  expect(review.steps.at(-1).run).toBe(
+    'bash scripts/releases/verify-main-approval.sh "$GITHUB_SHA"',
+  );
+  expect(jobs.release.with.compose_motion).toContain(
+    "github.event_name == 'push' || inputs.compose_motion",
+  );
   expect(studio.uses).toBe("./.github/workflows/production-gateway.yml");
   expect(studio.secrets).toBeUndefined();
   expect(studio.if).toContain("github.event_name == 'workflow_dispatch'");
@@ -27,6 +37,7 @@ it("isolates Studio from host, Test, composition, bootstrap and registration", (
   expect(reject).toContain("inputs.studio_source != github.sha");
   for (const mode of Object.keys(on.workflow_dispatch.inputs)) {
     if (mode === "studio_source") continue;
+    expect(on.workflow_dispatch.inputs[mode]).toMatchObject({ type: "boolean", default: false });
     expect(studio.if.split(" && ")).toContain("!inputs." + mode);
     expect(reject).toContain("inputs." + mode);
   }
@@ -41,6 +52,10 @@ it("isolates Studio from host, Test, composition, bootstrap and registration", (
     'verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"',
   );
   expect(workflow).toContain('docker pull "$IMAGE@$digest"');
+  expect(workflow).toContain(
+    'verify_gateway_run "$RUNNER_TEMP/provenance.json" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"',
+  );
+  expect(workflow).toContain('.Os == "linux" and .Architecture == "amd64"');
 });
 
 function invoke(command: string, args: string[], env = {}, cwd = ".") {
