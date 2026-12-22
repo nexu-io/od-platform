@@ -479,3 +479,26 @@ it("prevents an upgraded Studio connection from inheriting asset cache directive
   expect(reply.headers["cache-control"]).toBe("no-store");
   expect(reply.headers["cdn-cache-control"]).toBeUndefined();
 });
+
+it("preserves Studio rejection responses if warnings fail", async () => {
+  using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {
+    throw new Error("warning unavailable");
+  });
+  const target = "/studio/";
+  const proof = signed(target);
+  for (const headers of [
+    { ...proof, "x-forwarded-for": "bad" },
+    { ...proof, "x-od-studio-signature": "invalid" },
+    { ...proof, ...studioProof(key, target, "GET", "::") },
+  ]) {
+    const reply = await site.read(target, headers);
+    expect([reply.status, reply.body, reply.headers["cache-control"]]).toEqual([
+      403,
+      "",
+      "no-store",
+    ]);
+    expect(reply.headers["x-od-request-id"]).toEqual(expect.any(String));
+  }
+  expect(warn).toHaveBeenCalledTimes(3);
+});

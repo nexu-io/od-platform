@@ -7,8 +7,16 @@ interface Rejection {
 
 const windowMs = 60_000;
 
+function writeWarning(event: Record<string, unknown>) {
+  try {
+    console.warn(JSON.stringify(event));
+  } catch {
+    // fail-open: a failed diagnostic must not interrupt a rejection or the timer.
+  }
+}
+
 export function siteRejectionLogger() {
-  const counts = new Map<
+  let counts = new Map<
     string,
     {
       status: number;
@@ -24,20 +32,19 @@ export function siteRejectionLogger() {
   function summarize() {
     clearTimeout(timer);
     timer = undefined;
-    for (const { status, reason, hop, classes, total } of counts.values()) {
-      console.warn(
-        JSON.stringify({
-          event: "site_rejection_summary",
-          status,
-          reason,
-          hop,
-          window_ms: windowMs,
-          total,
-          suppressed: total - classes.size,
-        }),
-      );
+    const completed = counts;
+    counts = new Map();
+    for (const { status, reason, hop, classes, total } of completed.values()) {
+      writeWarning({
+        event: "site_rejection_summary",
+        status,
+        reason,
+        hop,
+        window_ms: windowMs,
+        total,
+        suppressed: total - classes.size,
+      });
     }
-    counts.clear();
   }
 
   return (status: 400 | 403, requestId: string, failure: Rejection) => {
@@ -57,16 +64,14 @@ export function siteRejectionLogger() {
     count.total++;
     if (count.classes.has(hop_class)) return;
     count.classes.add(hop_class);
-    console.warn(
-      JSON.stringify({
-        event: "site_request_rejected",
-        status,
-        reason,
-        hop,
-        hop_class,
-        cf_report: failure.cf_report,
-        request_id: requestId,
-      }),
-    );
+    writeWarning({
+      event: "site_request_rejected",
+      status,
+      reason,
+      hop,
+      hop_class,
+      cf_report: failure.cf_report,
+      request_id: requestId,
+    });
   };
 }

@@ -313,3 +313,14 @@ it("accepts an empty WebSocket handshake but rejects framed payloads and untrust
   expect(seen[0]?.headers["x-forwarded-for"]).toBe(worker);
   expect(seen[0]?.headers["content-length"]).toBeUndefined();
 });
+
+it.each(["/motion", "/"])("preserves the 400 response at %s if the warning fails", async (path) => {
+  using site = await productionFixture({ ...forward, motion: true }, undefined, undefined, chain);
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {
+    throw new Error("warning unavailable");
+  });
+  const reply = await site.read(path, headers("invalid"));
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect([reply.status, reply.body, reply.headers["cache-control"]]).toEqual([400, "", undefined]);
+  expect(typeof reply.headers["x-od-request-id"]).toBe(path === "/" ? "string" : "undefined");
+});

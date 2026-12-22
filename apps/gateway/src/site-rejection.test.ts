@@ -41,3 +41,33 @@ it("summarizes all rejections by status, reason and hop even after traffic stops
   vi.advanceTimersByTime(60_000);
   expect(JSON.parse(String(warn.mock.calls[1]?.[0]))).toEqual(summary);
 });
+
+it("continues after a failed summary and resets the next window", () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const rejected = siteRejectionLogger();
+  const failure = { reason: "proxy_chain", hop: "proxy", hop_class: "ipv4" };
+  rejected(400, "first", failure);
+  rejected(403, "second", failure);
+  warn.mockClear().mockImplementationOnce(() => {
+    throw new Error("summary unavailable");
+  });
+  expect(() => vi.advanceTimersByTime(60_000)).not.toThrow();
+  expect(warn).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(warn.mock.calls[1]?.[0]))).toMatchObject({
+    event: "site_rejection_summary",
+    status: 403,
+    total: 1,
+  });
+  warn.mockClear();
+  rejected(400, "next", failure);
+  vi.advanceTimersByTime(60_000);
+  expect(warn).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(warn.mock.calls[1]?.[0]))).toMatchObject({
+    event: "site_rejection_summary",
+    status: 400,
+    total: 1,
+    suppressed: 0,
+  });
+  expect(vi.getTimerCount()).toBe(0);
+});

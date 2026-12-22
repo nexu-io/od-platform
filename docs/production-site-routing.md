@@ -196,7 +196,9 @@ topologies retain strict client validation.
 A warning with `forwarded` set to `edge` indicates fallback. The reason
 distinguishes an invalid client, missing report and conflicting report.
 
-For early proxy, proof and visitor validation failures, search stderr for
+Only proxy chain, visitor address and Studio verification failures count
+toward these rejection events. Routing errors and malformed upgrade requests
+that return 400 are excluded. Search stderr for
 `site_request_rejected` even when HTTP observation is off. This replaces
 `game_unknown_client_ip` on rejected requests. Forwarded fallbacks keep
 their existing warning. The gateway records the status (400 or Studio 403),
