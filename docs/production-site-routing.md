@@ -195,6 +195,23 @@ topologies retain strict client validation.
 `game_unknown_client_ip` includes the failed hop, address class and reason.
 A warning with `forwarded` set to `edge` indicates fallback. The reason
 distinguishes an invalid client, missing report and conflicting report.
+
+For early proxy, proof and visitor validation failures, search stderr for
+`site_request_rejected` even when HTTP observation is off. This replaces
+`game_unknown_client_ip` on rejected requests. Forwarded fallbacks keep
+their existing warning. The gateway records the status (400 or Studio 403),
+`reason`, `hop`, `hop_class`, optional `cf_report` and a gateway-generated
+`request_id`. On the forwarding path this matches `X-OD-Request-Id`.
+Studio checks the proxy chain first. After that, `missing_signature` means
+no signature header, `invalid_client` indicates missing or malformed visitor
+input or a verified unspecified address, and `invalid_proof` covers other
+verification failures. The client class describes supplied input only.
+
+Each listener logs the first rejection per status, reason, hop and address
+class, then suppresses repeats for 60 seconds. This keeps unsigned scans
+from flooding logs while surfacing a new failure class immediately. Samples
+cannot measure total volume. No URL, cookie, signature or IP is included.
+
 With HTTP observation enabled, correlate events by `request_id`. Local
 rejection logs include `route_namespace` and `cloudflare_egress` when the
 request reaches passthrough routing. A null egress flag means the visitor

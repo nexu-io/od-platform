@@ -93,6 +93,48 @@ function signed(target: string, age = 0) {
   };
 }
 
+it("samples Studio rejections by failure class and emits only safe fields", async () => {
+  using warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
+  const target = "/studio/?private=query";
+  const proof = signed(target);
+  const unsigned: Record<string, string> = { ...proof, cookie: "private=value" };
+  delete unsigned["x-od-studio-signature"];
+  using clock = vi.spyOn(performance, "now").mockReturnValue(1);
+  async function check(headers: Record<string, string>, reason: string, hop: string, kind: string) {
+    warnings.mockClear();
+    const reply = await site.read(target, headers);
+    expect([reply.status, reply.body, reply.headers["cache-control"]]).toEqual([
+      403,
+      "",
+      "no-store",
+    ]);
+    expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      {
+        event: "site_request_rejected",
+        status: 403,
+        request_id: reply.headers["x-od-request-id"],
+        reason,
+        hop,
+        hop_class: kind,
+      },
+    ]);
+  }
+  await check(unsigned, "missing_signature", "client", "ipv4");
+  expect((await site.read(target, unsigned)).status).toBe(403);
+  expect(warnings).toHaveBeenCalledTimes(1);
+  await check({ ...proof, "x-od-studio-signature": "invalid" }, "invalid_proof", "client", "ipv4");
+  await check({ ...proof, "x-forwarded-for": "bad" }, "proxy_chain", "proxy", "malformed");
+  await check(
+    { ...proof, ...studioProof(key, target, "GET", "::") },
+    "invalid_client",
+    "client",
+    "unspecified",
+  );
+  clock.mockReturnValue(60_001);
+  await check(unsigned, "missing_signature", "client", "ipv4");
+});
+
 it("keeps a future-dated nonce until the last valid second", async () => {
   using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
   const target = "/studio/";

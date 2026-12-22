@@ -179,8 +179,13 @@ it("classifies failed hops without raw input when detailed observation is off", 
     });
     expect(reply.status).toBe(hop === "client" ? 200 : 400);
     expect(JSON.parse(String(warnings.mock.calls.at(-1)?.[0]))).toEqual({
-      event: "game_unknown_client_ip",
-      total: warnings.mock.calls.length,
+      ...(hop === "client"
+        ? { event: "game_unknown_client_ip", total: warnings.mock.calls.length }
+        : {
+            event: "site_request_rejected",
+            status: 400,
+            request_id: reply.headers["x-od-request-id"],
+          }),
       reason,
       hop,
       hop_class: kind,
