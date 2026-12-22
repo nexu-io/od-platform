@@ -12,6 +12,7 @@ import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { allowSameSite, type readGameFullSite } from "./env.ts";
+import { sameSiteResponseHeaders } from "./studio-passthrough.ts";
 import { acceptsHtml } from "./shell.ts";
 import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
@@ -60,12 +61,7 @@ function canonicalIp(ip: string | undefined) {
   }
 }
 
-export function productionIp(
-  request: IncomingMessage,
-  trusted: ProductionSite["trusted"],
-  studioTarget?: ProductionSite["testTarget"],
-  requireWorker = false,
-) {
+function verifiedChain(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string") return;
   const chain = forwarded.split(",").map((value) => value.trim());
@@ -74,7 +70,16 @@ export function productionIp(
     if (!inRange(hop, ranges)) return;
     hop = chain.pop();
   }
-  const ip = canonicalIp(hop);
+  return { visitor: canonicalIp(hop) };
+}
+
+export function productionIp(
+  request: IncomingMessage,
+  trusted: ProductionSite["trusted"],
+  studioTarget?: ProductionSite["testTarget"],
+  requireWorker = false,
+) {
+  const ip = verifiedChain(request, trusted)?.visitor;
   if (!ip || ip === "0.0.0.0" || ip === "::") return;
   const reported = request.headers["cf-connecting-ip"];
   // Cloudflare replaces the visitor IP on cross-zone Worker fetches with a shared address.
@@ -108,18 +113,15 @@ export function studioIp(
     headers["x-forwarded-host"] !== origin.host ||
     headers["x-forwarded-proto"] !== "https" ||
     headers["x-original-uri"] !== request.url ||
-    headers["x-forwarded-for"]?.toString().split(",").length !== studio.trusted.length ||
     headers.forwarded !== undefined ||
     [
       "host",
-      "x-forwarded-for",
       "x-forwarded-host",
       "x-forwarded-proto",
       "x-original-uri",
       "origin",
       "cookie",
       "sec-fetch-site",
-      "cf-connecting-ip",
     ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
   )
     return;
@@ -128,16 +130,32 @@ export function studioIp(
     if (
       studio.trusted.length !== 3 ||
       headers["x-od-studio-hop"] !== "1" ||
-      !headers["cf-connecting-ip"] ||
       !within(request.url!.split("?", 1)[0]!, studioRoot)
     )
       return;
-    // Same-zone subrequests retain the visitor address instead of the shared Worker IP.
-    const visitor = productionIp(request, studio.trusted);
-    if (!visitor) return;
-    const signed = sameSite.verify(request, origin.origin, studio.host);
-    return canonicalIp(signed) === visitor ? signed : undefined;
+    const chain = verifiedChain(request, studio.trusted);
+    if (!chain) return;
+    const visitor = canonicalIp(sameSite.verify(request, origin.origin, studio.host));
+    if (!visitor || visitor === "0.0.0.0" || visitor === "::") return;
+    const reported = headers["cf-connecting-ip"];
+    const cf = typeof reported === "string" ? canonicalIp(reported.trim()) : undefined;
+    if (visitor !== chain.visitor || visitor !== cf)
+      console.warn(
+        JSON.stringify({
+          event: "studio_client_ip_mismatch",
+          xff_matches: visitor === chain.visitor,
+          cf_matches: visitor === cf,
+        }),
+      );
+    return visitor;
   }
+  if (
+    headers["x-forwarded-for"]?.toString().split(",").length !== studio.trusted.length ||
+    ["x-forwarded-for", "cf-connecting-ip"].some(
+      (key) => (request.headersDistinct[key]?.length ?? 0) > 1,
+    )
+  )
+    return;
   const ip = productionIp(
     request,
     studio.trusted,
@@ -255,6 +273,7 @@ function tunnel(
   reply: IncomingMessage,
   data: Buffer,
   isolate: boolean,
+  sameZone: boolean,
 ) {
   peer.on("error", () => client.destroy());
   if (client.destroyed || !client.writable) {
@@ -264,6 +283,7 @@ function tunnel(
   client.once("close", () => peer.destroy());
   peer.once("close", () => client.destroy());
   const headers = endToEnd(reply, isolate);
+  if (sameZone) sameSiteResponseHeaders(reply, headers);
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
     for (const value of [values].flat()) lines.push(key + ": " + value);
@@ -311,15 +331,20 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   let forced = false;
   let unknownIpTotal = 0;
 
+  function sameZoneRequest(request: IncomingMessage) {
+    const router = allowSameSite && studio && production.sameSiteRouter;
+    return router && request.headers["x-forwarded-host"] === router.origin.host
+      ? router.origin
+      : undefined;
+  }
+
   function forward(request: IncomingMessage, response: ServerResponse, head?: Buffer) {
     const started = performance.now();
     const startedAt = Date.now();
     const client = request.socket;
-    const sameSite = allowSameSite && studio && production.sameSiteRouter;
-    const origin =
-      sameSite && request.headers["x-forwarded-host"] === sameSite.origin.host
-        ? sameSite.origin
-        : defaultOrigin;
+    const sameZone = sameZoneRequest(request);
+    const origin = sameZone ?? defaultOrigin;
+    if (head && sameZone) response.setHeader("Cache-Control", "no-store");
     const ip = studio
       ? studioIp(request, studio, origin, production)
       : "production" in config
@@ -460,7 +485,9 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       observation.headers();
       noteGameForward(response, reply, observation);
       response.sendDate = false;
-      response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, isolate));
+      const headers = endToEnd(incoming, isolate);
+      if (sameZone) sameSiteResponseHeaders(incoming, headers, request);
+      response.writeHead(incoming.statusCode ?? 502, headers);
       response.flushHeaders();
       incoming.pipe(response);
     }
@@ -480,7 +507,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
         observation.headers();
         response.detachSocket(client);
         record();
-        tunnel(client, head, peer, incoming, data, isolate);
+        tunnel(client, head, peer, incoming, data, isolate, !!sameZone);
       });
       outbound.end();
     } else if (navigation) {
@@ -494,6 +521,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       if (!studio && production?.studio && request.headers.host === production.studio.host)
         return false;
       const destination = destinationFor(request, false);
+      if (sameZoneRequest(request)) response.setHeader("Cache-Control", "no-store");
       if (destination === "too-long") response.writeHead(414).end();
       else if (destination === "invalid") response.writeHead(400).end();
       else if (

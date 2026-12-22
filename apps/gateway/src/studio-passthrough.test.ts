@@ -1,8 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import { text } from "node:stream/consumers";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   direct,
   productionFixture,
@@ -61,7 +61,10 @@ beforeEach(() => {
   vi.stubEnv("OD_PROD_GAME_MOUNT", "0");
   vi.stubEnv("OD_PROD_PROXY_CHAIN", chain);
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 it("keeps sm 100 separate from mounted delivery and other sites", () => {
   const site = readProductionSite()!;
@@ -456,14 +459,14 @@ it.each(["/studio/author", "/studio/Auth/callback", "/studio/%41uth/callback", "
 
 const sameSite = "https://open-design.powerformer.net";
 const sameKey = randomBytes(32);
-function sameZone(path: string, ip = clientIp) {
+function sameZone(path: string, ip = clientIp, method = "GET") {
   return {
-    ...router(path),
+    ...router(path, method),
     "x-forwarded-host": new URL(sameSite).host,
     "x-forwarded-for": ip + ", 172.64.32.10, 10.10.0.2",
     "cf-connecting-ip": ip,
     [clientHeader]: ip,
-    [signatureHeader]: signature(path, "GET", sameKey, 0, ip, sameSite),
+    [signatureHeader]: signature(path, method, sameKey, 0, ip, sameSite),
   };
 }
 
@@ -506,13 +509,350 @@ it("keeps the two signed origins and their Cloudflare chains separate per reques
     { [signatureHeader]: signature(path, "GET", signingKey, 0, clientIp, sameSite) },
     { [signatureHeader]: signature(path, "GET", sameKey) },
     { "x-od-studio-hop": "0" },
-    { "cf-connecting-ip": "" },
     { "x-forwarded-host": publicHost },
     { "x-forwarded-for": clientIp + ", 172.64.32.10, 192.0.2.1" },
-    { "cf-connecting-ip": "192.0.2.1", "x-forwarded-for": "192.0.2.1, 172.64.32.10, 10.10.0.2" },
+    { "x-forwarded-for": clientIp + ", 192.0.2.1, 10.10.0.2" },
   ])
     expect((await gateway.read(path, { ...sameZone(path), ...extra })).status).toBe(403);
-  expect((await gateway.read(path, sameZone(path, worker))).status).toBe(403);
+  expect((await gateway.read(path, sameZone(path, worker))).body).toBe(sameSite + " " + worker);
   const assets = "/studio-assets/game.js";
   expect((await gateway.read(assets, sameZone(assets))).status).toBe(403);
+});
+
+function status(request: ClientRequest) {
+  return new Promise<number | undefined>((resolve, reject) => {
+    request.once("error", reject);
+    request.once("upgrade", (reply, socket) => {
+      socket.destroy();
+      resolve(reply.statusCode);
+    });
+    request.once("response", (reply) => {
+      reply.resume();
+      resolve(reply.statusCode);
+    });
+    request.end();
+  });
+}
+
+describe("same-zone Test Studio", () => {
+  beforeEach(() => {
+    vi.stubEnv("OD_STUDIO_SAME_SITE_SIGNING_KEY", sameKey.toString("hex"));
+  });
+
+  it("requires a fresh proof and the complete trusted suffix but uses only the signed visitor", async () => {
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const seen: unknown[] = [];
+    using gateway = await productionFixture(
+      flags,
+      options,
+      (req, res) => {
+        const h = req.headers;
+        seen.push([
+          h["x-forwarded-for"],
+          h["x-real-ip"],
+          h["cf-connecting-ip"],
+          h[signatureHeader],
+          h[clientHeader],
+        ]);
+        res.end();
+      },
+      chain,
+    );
+    const path = "/studio/oauth";
+    const suffix = "172.64.32.10, 10.10.0.2";
+    const other = "192.0.2.1";
+    const signedIp = "2A06:98C0:3600:0::103";
+    for (const [xff, cf, xffMatches, cfMatches] of [
+      [other + ", " + suffix, other, false, false],
+      [worker + ", " + suffix, "", true, false],
+      [worker + ", " + suffix, undefined, true, false],
+      [suffix, worker, false, true],
+      [other + ", " + worker + ", " + suffix, worker, true, true],
+      ["malformed, " + suffix, "malformed", false, false],
+    ] as const) {
+      const proof: Record<string, string> = {
+        ...sameZone(path, signedIp, "POST"),
+        "x-forwarded-for": xff,
+        "x-real-ip": other,
+        "true-client-ip": other,
+      };
+      if (cf === undefined) delete proof["cf-connecting-ip"];
+      else proof["cf-connecting-ip"] = cf;
+      const before = seen.length;
+      for (const change of [
+        { [signatureHeader]: "invalid" },
+        { [clientHeader]: other },
+        {
+          [signatureHeader]: signature(path, "POST", sameKey, -61, signedIp, sameSite),
+        },
+      ])
+        expect((await gateway.read(path, { ...proof, ...change }, "POST")).status).toBe(403);
+      expect(seen).toHaveLength(before);
+      warnings.mockClear();
+      expect((await gateway.read(path, proof, "POST")).status).toBe(200);
+      expect(seen.at(-1)).toEqual([worker, worker, undefined, undefined, undefined]);
+      expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+        xffMatches && cfMatches
+          ? []
+          : [
+              {
+                event: "studio_client_ip_mismatch",
+                xff_matches: xffMatches,
+                cf_matches: cfMatches,
+              },
+            ],
+      );
+      expect((await gateway.read(path, proof, "POST")).status).toBe(403);
+      expect(seen).toHaveLength(before + 1);
+    }
+    const before = seen.length;
+    for (const invalid of ["0.0.0.0", "::", "::ffff:0.0.0.0", "invalid"])
+      expect((await gateway.read(path, sameZone(path, invalid))).status).toBe(403);
+    for (const invalid of ["", "10.10.0.2", "192.0.2.1, 10.10.0.2", "172.64.32.10, 192.0.2.1"])
+      expect(
+        (await gateway.read(path, { ...sameZone(path), "x-forwarded-for": invalid })).status,
+      ).toBe(403);
+    expect(
+      (await gateway.read(path, { ...sameZone(path), forwarded: "for=192.0.2.1" })).status,
+    ).toBe(403);
+    const missing: Record<string, string> = sameZone(path);
+    delete missing[signatureHeader];
+    expect((await gateway.read(path, missing)).status).toBe(403);
+    expect(seen).toHaveLength(before);
+  });
+
+  it("forwards the signed Test visitor on all methods, streams and upgrades", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const forged = "198.51.100.42";
+    const paths = [
+      "/",
+      "/oauth",
+      "/mcp",
+      "/cloud-api/projects",
+      "/cloud-api/super-agent/uploads",
+      "/api/payment/webhook",
+    ];
+    const methods = [
+      "GET",
+      "HEAD",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "OPTIONS",
+      "SSE",
+      "WebSocket",
+    ];
+    const seen: IncomingMessage[] = [];
+    using site = await productionFixture(
+      flags,
+      options,
+      (req, res) => {
+        seen.push(req);
+        if (req.headers.accept === "text/event-stream")
+          res.writeHead(200, { "content-type": "text/event-stream" }).end("data: ok\n\n");
+        else res.end();
+      },
+      chain,
+    );
+    site.upstreamServer.on("upgrade", (req, socket) => {
+      seen.push(req);
+      socket.end(
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+      );
+    });
+    for (const path of paths) {
+      const target = "/studio" + path;
+      for (const kind of methods) {
+        const upgrade = kind === "WebSocket";
+        const method = upgrade || kind === "SSE" ? "GET" : kind;
+        for (const ip of ["172.65.1.2", "2a06:98c0:3600::103", "203.0.113.7"]) {
+          for (const report of [ip, forged, undefined, "malformed"]) {
+            const headers: Record<string, string> = {
+              ...sameZone(target, ip, method),
+              "x-forwarded-for": forged + ", " + ip + ", 172.64.32.10, 10.10.0.2",
+              "x-real-ip": forged,
+              "true-client-ip": forged,
+              "cf-connecting-ipv6": forged,
+              "x-forwarded-client-ip": forged,
+              ...(kind === "SSE" && { accept: "text/event-stream" }),
+              ...(upgrade && { connection: "Upgrade", upgrade: "websocket" }),
+            };
+            if (report === undefined) delete headers["cf-connecting-ip"];
+            else headers["cf-connecting-ip"] = report;
+            const previous = seen.length;
+            const code = await status(site.start(target, headers, method));
+            expect([code, seen.length - previous]).toEqual([upgrade ? 101 : 200, 1]);
+            const received = seen.at(-1)!;
+            expect(received.headers["x-od-public-origin"]).toBe(sameSite);
+            expect(received.url).toBe(target);
+            expect(received.method).toBe(method);
+            expect(received.headersDistinct["x-forwarded-for"]).toEqual([ip]);
+            expect(received.headersDistinct["x-real-ip"]).toEqual([ip]);
+            for (const name of [
+              "cf-connecting-ip",
+              "true-client-ip",
+              "forwarded",
+              "cf-connecting-ipv6",
+              "x-forwarded-client-ip",
+              "x-od-studio-client-ip",
+              "x-od-studio-signature",
+            ])
+              expect(received.headers[name]).toBeUndefined();
+          }
+        }
+      }
+    }
+  }, 20000);
+
+  it("rejects a valid proof over an untrusted ingress socket", async () => {
+    const proxyChain = "192.0.2.0/24;10.10.0.0/24;172.64.0.0/13";
+    vi.stubEnv("OD_STUDIO_SITE", JSON.stringify({ ...config, proxyChain }));
+    using gateway = await productionFixture(flags, options, undefined, proxyChain);
+    const seen = vi.fn<() => void>();
+    gateway.upstreamServer.on("request", seen);
+    expect((await gateway.read("/studio/", sameZone("/studio/"))).status).toBe(403);
+    expect(seen).not.toHaveBeenCalled();
+  });
+  const asset = "/studio/editor-assets/App-CO-Hr2Wy.js";
+  const immutable = "public, max-age=31536000, immutable";
+  const cdn = {
+    "CDN-Cache-Control": "public, max-age=3600",
+    "Cloudflare-CDN-Cache-Control": "public, max-age=3600",
+    "Surrogate-Control": "max-age=3600",
+  };
+
+  it.each([
+    ["GET", asset, 200, "text/javascript; charset=utf-8"],
+    ["HEAD", asset + "?v=1", 200, "application/javascript"],
+    ["GET", "/studio/editor-assets/App-CCca-hyU.css", 304, undefined],
+    ["HEAD", asset, 304, "text/javascript"],
+    ["GET", "/studio/editor-assets/Font-DFgc51Nt.woff2", 206, "font/woff2"],
+    ["GET", "/studio/editor-assets/image-a1b2_c3d.webp", 200, "image/webp"],
+  ] as const)(
+    "retains browser caching for %s %s (%i) and disables CDN caching",
+    async (method, target, code, type) => {
+      using site = await productionFixture(
+        flags,
+        options,
+        (_, res) => {
+          res
+            .writeHead(code, {
+              ...cdn,
+              "cache-control": immutable,
+              ...(type && { "content-type": type }),
+              etag: '"fixture"',
+            })
+            .end();
+        },
+        chain,
+      );
+      const reply = await site.read(
+        target,
+        {
+          ...sameZone(target, clientIp, method),
+        },
+        method,
+      );
+      expect(reply.status).toBe(code);
+      expect(reply.headers).toMatchObject({
+        "cache-control": immutable,
+        "cdn-cache-control": "no-store",
+        etag: '"fixture"',
+      });
+      expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
+      expect(reply.headers["surrogate-control"]).toBeUndefined();
+    },
+  );
+
+  it("keeps untrusted paths, private responses and non-assets out of the browser cache", async () => {
+    let code = 200;
+    let extra: Record<string, string> = {};
+    using site = await productionFixture(
+      flags,
+      options,
+      (_, res) => {
+        res
+          .writeHead(code, {
+            ...cdn,
+            "cache-control": immutable,
+            "content-type": "text/javascript",
+            ...extra,
+          })
+          .end();
+      },
+      chain,
+    );
+    async function check(target: string, expected: number, method = "GET") {
+      const reply = await site.read(
+        target,
+        {
+          ...sameZone(target, clientIp, method),
+        },
+        method,
+      );
+      expect(reply.status).toBe(expected);
+      expect(reply.headers["cache-control"]).toBe("no-store");
+      expect(reply.headers["cdn-cache-control"]).toBeUndefined();
+      expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
+    }
+    for (const target of [
+      "/studio/",
+      "/studio/auth/session",
+      "/studio/cloud-api/projects",
+      "/studio/guide-assets/viewer.js",
+      "/studio/editor-assets/main.js",
+      "/studio/editor-assets/epm-game-abcdefgh.webp",
+      "/studio/editor-assets/index-short.js",
+      "/studio/editor-assets/a-b1234567.js.map",
+      "/studio/editor-assets/%41pp-CO-Hr2Wy.js",
+      "/studio/editor-assets%2FApp-CO-Hr2Wy.js",
+      "/studio/editor-assets/nested/App-CO-Hr2Wy.js",
+      "/studio/editor-assets/app..test-CO-Hr2Wy.js",
+      "/studio/other/editor-assets/App-CO-Hr2Wy.js",
+    ])
+      await check(target, 200);
+    for (const traversal of ["..", "%2e%2e"])
+      await check("/studio/editor-assets/" + traversal + "/App-CO-Hr2Wy.js", 400);
+    await check(asset, 200, "POST");
+    for (code of [302, 404, 500]) await check(asset, code);
+    code = 200;
+    for (extra of [
+      { "set-cookie": "preference=dark" },
+      { "cache-control": "public, max-age=3600" },
+      { "cache-control": "immutable" },
+      { "cache-control": immutable + ", PRIVATE" },
+      { "cache-control": immutable + ', private="cookie"' },
+      { "cache-control": immutable + ", No-Store" },
+      { "content-type": "Text/HTML; charset=utf-8" },
+      { "content-type": "application/json" },
+    ])
+      await check(asset, code);
+    code = 304;
+    extra = { "content-type": "text/html" };
+    await check(asset, code);
+  });
+
+  it("prevents an upgraded Studio connection from inheriting asset cache directives", async () => {
+    using site = await productionFixture(flags, options, undefined, chain);
+    site.upstreamServer.once("upgrade", (_, socket) => {
+      socket.end(
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+          "Cache-Control: public, immutable\r\nCDN-Cache-Control: public\r\n\r\n",
+      );
+    });
+    const req = site.start(asset, {
+      ...sameZone(asset),
+      connection: "Upgrade",
+      upgrade: "websocket",
+    });
+    const upgraded = once(req, "upgrade");
+    req.end();
+    const [reply, socket] = await upgraded;
+    socket.destroy();
+    expect(reply.statusCode).toBe(101);
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect(reply.headers["cdn-cache-control"]).toBeUndefined();
+  });
 });
