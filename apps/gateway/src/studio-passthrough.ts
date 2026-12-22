@@ -1,6 +1,6 @@
 import { createHmac, createSecretKey, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, OutgoingHttpHeaders } from "node:http";
 
 const origin = "https://studio-origin.open-design.ai";
 const publicOrigin = "https://open-design.ai";
@@ -34,6 +34,76 @@ function route(request: IncomingMessage, upgrade: boolean) {
   return "upstream";
 }
 
+const assetTypes = new Map([
+  ["js", ["text/javascript", "application/javascript"]],
+  ["mjs", ["text/javascript", "application/javascript"]],
+  ["cjs", ["application/octet-stream"]],
+  ["css", ["text/css"]],
+  ["wasm", ["application/wasm"]],
+  ["woff", ["font/woff"]],
+  ["woff2", ["font/woff2"]],
+  ["ttf", ["font/ttf"]],
+  ["otf", ["font/otf"]],
+  ["svg", ["image/svg+xml"]],
+  ["png", ["image/png"]],
+  ["jpg", ["image/jpeg"]],
+  ["jpeg", ["image/jpeg"]],
+  ["webp", ["image/webp"]],
+  ["avif", ["image/avif"]],
+  ["gif", ["image/gif"]],
+  ["ico", ["image/x-icon"]],
+  ["mp4", ["video/mp4"]],
+  ["webm", ["video/webm"]],
+  ["m4a", ["audio/mp4"]],
+]);
+
+function immutableAsset(request: IncomingMessage, reply: IncomingMessage) {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  if (![200, 206, 304].includes(reply.statusCode ?? 0) || reply.headers["set-cookie"]) return false;
+  const path = request.url?.split("?", 1)[0] ?? "";
+  if (path.includes("..")) return false;
+  // Game copies unversioned epm-* media into the same directory as Vite output.
+  const match =
+    /^\/studio\/editor-assets\/(?!epm-)[\w.-]+-(?:[\w-]{8}|[a-f0-9]{64})\.([a-z0-9]+)$/u.exec(path);
+  const types = assetTypes.get(match?.[1] ?? "");
+  if (!types) return false;
+  const media = reply.headersDistinct["content-type"];
+  if (media || reply.statusCode !== 304) {
+    const type = media?.[0]?.split(";", 1)[0]?.trim().toLowerCase();
+    if (media?.length !== 1 || !type || !types.includes(type)) return false;
+  }
+  const control = reply.headers["cache-control"];
+  if (!control || control.includes('"')) return false;
+  const directives = control
+    .toLowerCase()
+    .split(",")
+    .map((part) => part.trim());
+  return (
+    directives.includes("public") &&
+    directives.includes("immutable") &&
+    !directives.some((part) => /^(?:private|no-store)(?:\s|=|$)/u.test(part))
+  );
+}
+
+function responseHeaders(
+  reply: IncomingMessage,
+  headers: OutgoingHttpHeaders,
+  request?: IncomingMessage,
+) {
+  delete headers["cdn-cache-control"];
+  delete headers["cloudflare-cdn-cache-control"];
+  delete headers["surrogate-control"];
+  delete headers["access-control-max-age"];
+  if (
+    request &&
+    headers["cache-control"] &&
+    (headers["content-type"] || reply.statusCode === 304) &&
+    immutableAsset(request, reply)
+  )
+    headers["cdn-cache-control"] = "no-store";
+  else headers["cache-control"] = "no-store";
+}
+
 function studioVerifier(value: string | undefined) {
   if (!value || !/^[a-f0-9]{64}$/u.test(value))
     throw new Error("Invalid OD_STUDIO_SAME_SITE_SIGNING_KEY");
@@ -48,17 +118,13 @@ function studioVerifier(value: string | undefined) {
       headers["x-forwarded-host"] !== publicHost ||
       headers["x-forwarded-proto"] !== "https" ||
       headers["x-original-uri"] !== request.url ||
-      headersDistinct["x-forwarded-for"]?.[0]?.split(",").length !== 2 ||
-      !headers["cf-connecting-ip"] ||
       headers["x-od-studio-hop"] !== "1" ||
       headers.forwarded !== undefined ||
       [
         "host",
         "x-forwarded-host",
-        "x-forwarded-for",
         "x-forwarded-proto",
         "x-original-uri",
-        "cf-connecting-ip",
         "origin",
         "cookie",
         "sec-fetch-site",
@@ -135,6 +201,7 @@ export function sameSiteRouter(env: NodeJS.ProcessEnv) {
     origin,
     publicOrigin,
     route,
+    responseHeaders,
     verify: studioVerifier(env.OD_STUDIO_SAME_SITE_SIGNING_KEY),
   };
 }

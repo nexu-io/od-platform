@@ -60,9 +60,21 @@ lowercase hex nonce, method, public origin, gateway origin, raw path with query
 and visitor IP. Send `v2.<seconds>.<nonce>.<hex mac>` in `X-OD-Studio-Signature`.
 Nonce replay protection is per process, with no shared state across replicas. Send one `X-OD-Studio-Hop: 1`,
 `X-Forwarded-Host: open-design.ai`, `X-Forwarded-Proto: https` and the exact
-target in `X-Original-URI`. The socket peer must be the ALB. At the gateway
-`X-Forwarded-For` must contain the visitor followed by Cloudflare. The visitor
-must match both `CF-Connecting-IP` and the signed `X-OD-Studio-Client-IP`.
+target in `X-Original-URI`. The socket peer must be the ALB. The last
+`X-Forwarded-For` entry must be the Cloudflare edge appended by that ALB.
+The Router signs the visitor IP from the incoming `CF-Connecting-IP` and sends
+it as `X-OD-Studio-Client-IP`. The gateway requires a valid, specified signed
+address. It uses earlier X-Forwarded-For entries and the origin-facing
+CF-Connecting-IP only for diagnostics.
+
+Keep the proof confidential through the Router, edge, ALB and gateway.
+Anyone who obtains a valid proof and can reach the origin through both
+trusted hops can reuse it from a different address within the clock window
+on a replica that has not seen its nonce. A process restart also loses nonce
+history. The MAC binds method, origins, raw target and visitor, but does
+not cover the body or cookies. Router proof authenticates the forwarding
+decision. Game must still validate sessions, permissions and request bodies.
+Do not expose proof headers to browsers or log them.
 
 Only `/studio` and its descendants reach
 `http://opengame-api.opengame.svc.cluster.local:80`. This includes
@@ -154,53 +166,39 @@ ranges second. Include any additional trusted edge in its exact position.
 The chain assumes each proxy appends its peer to X-Forwarded-For.
 
 The gateway verifies the socket and each successive trusted hop from the
-right. It uses only the immediately preceding client address. Extra values
-to the left cannot select the client. Missing, malformed, unspecified,
-proxy-range or conflicting CF-Connecting-IP values normally cause a local 400.
+right. Only the immediately preceding client address can match
+`CF-Connecting-IP`. Values further left cannot select a client. A missing
+or untrusted proxy still fails closed.
 
-For passthrough-only public HTML reads the gateway can forward a Cloudflare
-egress address as the client. This requires exactly two configured hops, a
-verified socket and edge, and a matching CF-Connecting-IP.
-Both edge and client must be in the second group and in the
-[published Cloudflare ranges](https://www.cloudflare.com/ips/). The client
-must be outside the socket group. The snapshot in `game-full-site.ts` only
-constrains this exception. Review it alongside changes to the configured
-ranges. The gateway sends the canonical address in both rebuilt IP headers.
-The address may represent a shared Worker exit.
+For passthrough-only HTTP and WebSocket requests through an ALB and a
+Cloudflare edge, the edge must match both the second configured group and
+the [published Cloudflare ranges](https://www.cloudflare.com/ips/) in
+`game-full-site.ts`. Review that snapshot when updating the configured
+ranges. The ordinary gateway rejects client addresses in the ALB group
+or in the second group outside the published Cloudflare ranges with
+`proxy_range`. A valid, specified client matching `CF-Connecting-IP` is forwarded
+even when it is a Cloudflare exit. Otherwise the ordinary gateway forwards
+the verified edge, the last X-Forwarded-For entry used by direct Game
+traffic with one trusted hop. Clients sharing an exit or edge can share
+a rate limit. The gateway removes incoming IP headers before rebuilding
+X-Forwarded-For and X-Real-IP. Near the header limit it may omit the
+redundant X-Real-IP on the ordinary host.
 
-The public page exception matches the raw path exactly against `/`,
-`/explore`, `/explore/community`, `/templates`, `/game`, `/game/explore`,
-`/studios/game` and `/studios/game/explore`. Query keys are limited to
-`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `ref`
-and `lang`. The original query order and encoding are preserved.
+Studio uses only the signed visitor after verifying both hops. It never
+substitutes the edge. If either the preceding X-Forwarded-For entry or
+CF-Connecting-IP is absent, invalid or different from the signed address,
+`studio_client_ip_mismatch` records two booleans, `xff_matches` and
+`cf_matches`, once per accepted request. Mounted sites and other proxy
+topologies retain strict client validation.
 
-GET and HEAD requests may omit `Accept`. If present, the most specific
-matching range (`text/html`, then `text/*`, then `*/*`) must have positive
-quality. An explicit `text/html;q=0` takes precedence over any wildcard.
-The gateway rejects event-stream requests even when they include a wildcard.
-Document retry eligibility still requires explicit HTML acceptance.
-Any supplied fetch destination and mode must indicate document navigation. Ranges, request bodies, event streams and upgrades
-are excluded. API routes, authentication, metrics, editor routes, nested
-service paths and unknown paths stay outside this exception.
-
-In passthrough-only mode, HTTP GET, POST and DELETE on the exact `/mcp`
-path can reach OpenGame without a verified client IP. The socket and every
-configured proxy must still match. In that case the gateway strips client IP
-headers and leaves authentication, session validation and streaming to OpenGame.
-Upgrades and mounted sites retain the strict IP check.
-
-Each `game_unknown_client_ip` warning includes a reason (`proxy_chain`,
-`invalid_client`, `proxy_range` or `conflicting_client`), the failed `hop`
-(socket, forwarded header, proxy or client) and its `hop_class` (missing,
-empty, malformed, unspecified, IPv4 or IPv6, with a Cloudflare prefix for
-published ranges). For `proxy_range`, `cf_report` distinguishes a missing,
-matched or conflicting CF-Connecting-IP. When a corroborated Cloudflare
-client fails the public page check, `page_rejection` identifies the first
-failed condition (`method`, `upgrade`, `range`, `body`, `fetch_metadata`,
-`path`, `query` or `accept`). This field is omitted for the MCP exception.
-Accepted Cloudflare public page clients emit `game_cloudflare_client_ip` with the address class. Both
-events include the request ID when HTTP observation is enabled. Neither
-event records an address or a raw header.
+`game_cloudflare_client_ip` identifies a forwarded Cloudflare visitor.
+`game_unknown_client_ip` includes the failed hop, address class and reason.
+A warning with `forwarded` set to `edge` indicates fallback. The reason
+distinguishes an invalid client, missing report and conflicting report.
+With HTTP observation enabled, correlate events by `request_id`. Local
+rejection logs include `route_namespace` and `cloudflare_egress` when the
+request reaches passthrough routing. A null egress flag means the visitor
+could not be corroborated. No raw IP or forwarding header is logged.
 
 Check the actual append behavior and approved ranges before enabling traffic.
 Do not use a catch-all range or the Test lane's hop count.

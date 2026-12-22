@@ -17,7 +17,7 @@ import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { proxyRanges, type readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
-import { gameStudioPath, ogsdBase } from "../../../registry/ogsd-game.ts";
+import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
 import { GameForwardObservation } from "./game-forward-observation.ts";
@@ -110,7 +110,7 @@ function hopClass(value: string | undefined) {
 function resolveClient(
   request: IncomingMessage,
   trusted: ProductionSite["trusted"],
-  mode: "strict" | "passthrough" | "ingress" = "strict",
+  mode: "strict" | "passthrough" | "studio" | "ingress" = "strict",
 ) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string")
@@ -130,42 +130,54 @@ function resolveClient(
   }
   const ip = canonicalIp(candidate);
   const reported = request.headers["cf-connecting-ip"];
-  const matches = typeof reported === "string" && canonicalIp(reported.trim()) === ip;
-  if (!ip || (mode !== "ingress" && (ip === "0.0.0.0" || ip === "::")))
+  const reportedIp = typeof reported === "string" ? canonicalIp(reported.trim()) : undefined;
+  const matches = !!ip && reportedIp === ip;
+  const valid = ip && ip !== "0.0.0.0" && ip !== "::";
+  const proxy = valid ? trusted.findIndex((ranges) => inRange(ip, ranges)) : -1;
+  const cfReport = reported === undefined ? "missing" : matches ? "matched" : "conflicting";
+  if (
+    (mode === "passthrough" || mode === "studio") &&
+    trusted.length === 2 &&
+    edge &&
+    inRange(edge, cloudflare) &&
+    (mode === "studio" || proxy === -1 || (proxy === 1 && inRange(ip, cloudflare)))
+  ) {
+    if (mode === "studio")
+      return {
+        verifiedStudioChain: true,
+        observedIp: ip,
+        reportedIp,
+        cloudflareClient: valid && matches ? !!inRange(ip, cloudflare) : undefined,
+      };
+    if (valid && matches) return { ip, cloudflareClient: !!inRange(ip, cloudflare) };
     return {
-      verifiedChain: true,
+      ip: canonicalIp(edge),
+      reason: !valid
+        ? "invalid_client"
+        : reported === undefined
+          ? "missing_report"
+          : "conflicting_client",
+      hop: "client",
+      hop_class: hopClass(candidate),
+      cf_report: cfReport,
+      edgeFallback: true,
+    };
+  }
+  if (!ip || (mode !== "ingress" && !valid))
+    return {
       reason: "invalid_client",
       hop: "client",
       hop_class: hopClass(candidate),
     };
-  if (mode !== "ingress") {
-    const index = trusted.findIndex((ranges) => inRange(ip, ranges));
-    if (index !== -1) {
-      let pageRejection;
-      if (
-        mode === "passthrough" &&
-        trusted.length === 2 &&
-        index === 1 &&
-        matches &&
-        inRange(edge, cloudflare) &&
-        inRange(ip, cloudflare)
-      ) {
-        pageRejection = publicPageRejection(request);
-        if (!pageRejection) return { ip, cloudflareClient: true };
-      }
-      return {
-        verifiedChain: true,
-        reason: "proxy_range",
-        page_rejection: pageRejection,
-        hop: "client",
-        hop_class: hopClass(ip),
-        cf_report: reported === undefined ? "missing" : matches ? "matched" : "conflicting",
-      };
-    }
-  }
+  if (mode !== "ingress" && proxy !== -1)
+    return {
+      reason: "proxy_range",
+      hop: "client",
+      hop_class: hopClass(ip),
+      cf_report: cfReport,
+    };
   if (reported !== undefined && !matches)
     return {
-      verifiedChain: true,
       reason: "conflicting_client",
       hop: "client",
       hop_class: hopClass(ip),
@@ -295,60 +307,6 @@ function gameHeaders(
   return headers;
 }
 
-const publicPages = new Set([
-  "/",
-  "/explore",
-  "/explore/community",
-  "/templates",
-  "/game",
-  "/game/explore",
-  ogsdBase,
-  ogsdBase + "/explore",
-]);
-const publicPageParameters = new Set([
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-  "ref",
-  "lang",
-]);
-
-function allowsPublicHtml(accept: string | undefined) {
-  if (accept === undefined) return true;
-  const ranges = new Map<string, boolean>();
-  for (const entry of accept.toLowerCase().split(",")) {
-    const [media = "", ...parameters] = entry.split(";");
-    const range = media.trim();
-    if (range === "text/event-stream") return false;
-    if (range === "text/html" || range === "text/*" || range === "*/*")
-      ranges.set(range, ranges.get(range) !== false && parameters.every(positiveQuality));
-  }
-  return ranges.get("text/html") ?? ranges.get("text/*") ?? ranges.get("*/*") ?? false;
-}
-
-function publicPageRejection({ method, headers, url }: IncomingMessage) {
-  if (method !== "GET" && method !== "HEAD") return "method";
-  if (headers.upgrade !== undefined) return "upgrade";
-  if (headers.range !== undefined) return "range";
-  if (headers["transfer-encoding"] !== undefined || (headers["content-length"] ?? "0") !== "0")
-    return "body";
-  if (
-    (headers["sec-fetch-dest"] !== undefined && headers["sec-fetch-dest"] !== "document") ||
-    (headers["sec-fetch-mode"] !== undefined && headers["sec-fetch-mode"] !== "navigate")
-  )
-    return "fetch_metadata";
-  if (!url) return "path";
-  const query = url.indexOf("?");
-  if (!publicPages.has(query < 0 ? url : url.slice(0, query))) return "path";
-  if (query >= 0) {
-    for (const key of new URLSearchParams(url.slice(query)).keys())
-      if (!publicPageParameters.has(key)) return "query";
-  }
-  if (!allowsPublicHtml(headers.accept)) return "accept";
-}
-
 function documentNavigation(
   { method, headers, url }: IncomingMessage,
   origin: URL,
@@ -386,6 +344,7 @@ function tunnel(
   data: Buffer,
   isolate: boolean,
   requestId: string,
+  studio: ProductionSite["studio"],
 ) {
   peer.on("error", () => client.destroy());
   if (client.destroyed || !client.writable) {
@@ -395,6 +354,7 @@ function tunnel(
   client.once("close", () => peer.destroy());
   peer.once("close", () => client.destroy());
   const headers = endToEnd(reply, isolate);
+  studio?.responseHeaders(reply, headers);
   headers["x-od-request-id"] = requestId;
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
@@ -410,16 +370,11 @@ function pipeGameResponse(
   response: ServerResponse,
   isolate: boolean,
   passthrough: boolean,
-  studio: boolean,
+  studio: ProductionSite["studio"],
 ) {
   const status = incoming.statusCode ?? 502;
   const headers = endToEnd(incoming, isolate);
-  if (studio) {
-    headers["cache-control"] = "no-store";
-    delete headers["cdn-cache-control"];
-    delete headers["cloudflare-cdn-cache-control"];
-    delete headers["access-control-max-age"];
-  }
+  studio?.responseHeaders(incoming, headers, response.req);
   if (
     passthrough &&
     /^text\/event-stream(?:\s*;|$)/iu.test(incoming.headers["content-type"] ?? "")
@@ -481,30 +436,51 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
   let forced = false;
   let unknownIpTotal = 0;
 
+  function clientFor(request: IncomingMessage) {
+    return "production" in config
+      ? resolveClient(
+          request,
+          config.production.trusted,
+          studio ? "studio" : passthrough ? "passthrough" : "strict",
+        )
+      : siteClient(request, config.trusted);
+  }
+
+  function egress(request: IncomingMessage) {
+    return passthrough ? (clientFor(request).cloudflareClient ?? null) : undefined;
+  }
+
   function forward(request: IncomingMessage, response: ServerResponse, head?: Buffer) {
-    const log = beginSiteRequest(request, response);
+    const resolved = clientFor(request);
+    const log = beginSiteRequest(
+      request,
+      response,
+      passthrough ? (resolved.cloudflareClient ?? null) : undefined,
+    );
     response.setHeader("X-OD-Request-Id", log.requestId);
     const client = request.socket;
-    const resolved =
-      "production" in config
-        ? resolveClient(
-            request,
-            config.production.trusted,
-            passthrough && !head && !studio ? "passthrough" : "strict",
-          )
-        : siteClient(request, config.trusted);
     let ip = resolved.ip ?? (!production && !mount.testOverlay ? "0.0.0.0" : undefined);
     if (studio) {
       response.setHeader("Cache-Control", "no-store");
-      const signed = ip && studio.verify(request);
-      if (!signed || canonicalIp(signed) !== ip) {
+      const signed = resolved.verifiedStudioChain ? studio.verify(request) : undefined;
+      const visitor = canonicalIp(signed);
+      if (!visitor || visitor === "0.0.0.0" || visitor === "::") {
         response.once("finish", () => log.record(403));
         response.writeHead(403).end();
         return;
       }
-      ip = signed;
+      if (visitor !== resolved.observedIp || visitor !== resolved.reportedIp)
+        console.warn(
+          JSON.stringify({
+            event: "studio_client_ip_mismatch",
+            xff_matches: visitor === resolved.observedIp,
+            cf_matches: visitor === resolved.reportedIp,
+            ...(log.detailed && { request_id: log.requestId }),
+          }),
+        );
+      ip = visitor;
     }
-    if (resolved.cloudflareClient)
+    if (studio ? inRange(ip, cloudflare) : resolved.cloudflareClient)
       console.log(
         JSON.stringify({
           event: "game_cloudflare_client_ip",
@@ -512,13 +488,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           ...(log.detailed && { request_id: log.requestId }),
         }),
       );
-    if (!ip || ip === "0.0.0.0") {
+    if (!ip || ip === "0.0.0.0" || resolved.edgeFallback) {
       unknownIpTotal++;
-      const mcp =
-        passthrough &&
-        !head &&
-        request.url?.split("?", 1)[0] === "/mcp" &&
-        ["GET", "POST", "DELETE"].includes(request.method ?? "");
       console.warn(
         JSON.stringify({
           event: "game_unknown_client_ip",
@@ -527,11 +498,11 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           hop: resolved.hop,
           hop_class: resolved.hop_class,
           cf_report: resolved.cf_report,
-          page_rejection: mcp ? undefined : resolved.page_rejection,
+          ...(resolved.edgeFallback && { forwarded: "edge" }),
           ...(log.detailed && { request_id: log.requestId }),
         }),
       );
-      if (!ip && (!mcp || !resolved.verifiedChain)) {
+      if (!ip) {
         response.once("finish", () => log.record(400));
         response.writeHead(400).end();
         return;
@@ -683,7 +654,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       observation.headers();
       noteGameForward(response, reply, observation);
       response.sendDate = false;
-      pipeGameResponse(incoming, response, isolate, passthrough, !!studio);
+      pipeGameResponse(incoming, response, isolate, passthrough, studio);
     }
     if (head) {
       const disconnect = () => client.destroy();
@@ -701,7 +672,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         observation.headers();
         response.detachSocket(client);
         record();
-        tunnel(client, head, peer, incoming, data, isolate, log.requestId);
+        tunnel(client, head, peer, incoming, data, isolate, log.requestId, studio);
       });
       outbound.end();
     } else if (navigation) {
@@ -721,7 +692,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     handle(request: IncomingMessage, response: ServerResponse) {
       const destination = destinationFor(request, false);
       function reject(status: number) {
-        identifySiteError(request, response);
+        identifySiteError(request, response, egress(request));
+        if (studio) response.setHeader("Cache-Control", "no-store");
         if (status === 503) response.setHeader("Connection", "close");
         response.writeHead(status).end();
       }
@@ -746,23 +718,24 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       client.on("error", () => client.destroy());
       const destination = destinationFor(request, true);
       if (destination === "too-long") {
-        socket.end(rawSiteError(414, request));
+        socket.end(rawSiteError(414, request, egress(request)));
         return;
       }
       if (draining()) {
-        socket.end(rawSiteError(503, request));
+        socket.end(rawSiteError(503, request, egress(request)));
         return;
       }
       if (
         (production && !production.forward) ||
         request.method !== "GET" ||
-        request.headers["content-length"] !== undefined ||
+        (request.headers["content-length"] !== undefined &&
+          !(passthrough && request.headers["content-length"] === "0")) ||
         request.headers["transfer-encoding"] !== undefined ||
         (destination !== "upstream" &&
           !(destination === "studio" && gameStudioPath(request.url?.split("?", 1)[0] ?? ""))) ||
         request.headers.upgrade?.toLowerCase() !== "websocket"
       ) {
-        socket.end(rawSiteError(400, request));
+        socket.end(rawSiteError(400, request, egress(request)));
         return;
       }
       sockets.add(client);

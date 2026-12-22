@@ -157,17 +157,39 @@ async function checkProduction(
 ) {
   const sign = (target = path) => headers(key, 0, true, target);
   const upgrade = { connection: "Upgrade", upgrade: "websocket" };
+  for (const report of ["", "192.0.2.1"]) {
+    const proof = { ...sign(), "cf-connecting-ip": report };
+    const seen = once(upstream.server, "request");
+    expect((await gateway.read(path, proof)).status).toBe(200);
+    const [request] = await seen;
+    expect(request.headers).toMatchObject({ "x-forwarded-for": client, "x-real-ip": client });
+    expect(request.headers["cf-connecting-ip"]).toBeUndefined();
+    let hits = 0;
+    const record = () => {
+      hits++;
+    };
+    upstream.server.on("request", record);
+    try {
+      for (const invalid of [
+        proof,
+        { ...headers(key, 61), "cf-connecting-ip": report },
+        { ...sign(), "cf-connecting-ip": report, "x-od-studio-signature": "invalid" },
+      ])
+        expect((await gateway.read(path, invalid)).status).toBe(403);
+      expect(hits).toBe(0);
+    } finally {
+      upstream.server.off("request", record);
+    }
+  }
   for (const extra of [
     { host: "apps.open-design.ai" },
     { forwarded: "host=attacker.invalid" },
     { "x-forwarded-proto": "http" },
-    { "cf-connecting-ip": "" },
     { "x-forwarded-for": client },
     { "x-od-studio-signature": "invalid" },
     { "x-forwarded-host": new URL(testOrigin).host },
     { "x-forwarded-for": client + ", 172.64.32.10, 10.10.0.2" },
     { "x-forwarded-for": client + ", 192.0.2.1" },
-    { "cf-connecting-ip": "192.0.2.1" },
     { "x-od-studio-hop": "0" },
     { "x-original-uri": "/studio/" },
     { "x-od-studio-client-ip": "192.0.2.1" },

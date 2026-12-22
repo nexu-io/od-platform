@@ -106,3 +106,38 @@ it("correlates upstream errors and local drain responses outside the HTTP reques
   expect(ids.size).toBe(3);
   expect(log).toHaveBeenCalledTimes(3);
 });
+
+it("correlates rejected Cloudflare requests with a bounded namespace", async () => {
+  const log = vi.spyOn(completionLog, "write").mockImplementation(() => {});
+  const visitor = "2a06:98c0:3600::103";
+  using site = await productionFixture(
+    { forward: true, motion: false, game: false },
+    undefined,
+    undefined,
+    "127.0.0.1/32;162.158.0.0/15,2a06:98c0::/29",
+  );
+  for (const extra of [
+    { host: "wrong.example" },
+    { connection: "Upgrade", upgrade: "websocket" },
+  ] as const) {
+    const result = await site.read(
+      "/oauth?private=value",
+      {
+        ...extra,
+        "x-forwarded-for": visitor + ", 162.158.0.4",
+        "cf-connecting-ip": visitor,
+      },
+      "POST",
+    );
+    expect(result.status).toBe(400);
+    const line = String(log.mock.calls.at(-1)?.[0]);
+    expect(line).not.toContain(visitor);
+    expect(line).not.toContain("private");
+    expect(JSON.parse(line)).toMatchObject({
+      request_id: result.headers["x-od-request-id"],
+      status: 400,
+      cloudflare_egress: true,
+      route_namespace: "oauth",
+    });
+  }
+});
