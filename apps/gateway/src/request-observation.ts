@@ -139,7 +139,7 @@ export function noteProxyTarget(c: Context, product: string) {
 
 const eventStream = /^text\/event-stream(?:\s*;|$)/iu;
 
-function siteIds(request?: IncomingMessage) {
+function siteIds(request?: IncomingMessage, egress?: boolean | null) {
   const ray = request?.headers["cf-ray"];
   const trace = request?.headers["x-amzn-trace-id"];
   const fields =
@@ -149,15 +149,20 @@ function siteIds(request?: IncomingMessage) {
   const ids = fields.filter((field) => /^(?:Self|Root)=1-[0-9a-f]{8}-[0-9a-f]{24}$/iu.test(field));
   const roots = ids.filter((field) => /^Root=/iu.test(field));
   return {
+    cloudflare_egress: egress,
     cf_ray: typeof ray === "string" && /^[a-f0-9]{16,32}-[a-z]{3}$/iu.test(ray) ? ray : null,
     alb_trace: roots.length === 1 && ids.length <= 2 ? ids.join(";") : null,
   };
 }
 
-export function beginSiteRequest(request?: IncomingMessage, response?: ServerResponse) {
+export function beginSiteRequest(
+  request?: IncomingMessage,
+  response?: ServerResponse,
+  egress?: boolean | null,
+) {
   const facts = response && pending.get(response);
   const detailed = !!facts || !!observationEnv;
-  const ids = detailed ? siteIds(request) : undefined;
+  const ids = detailed ? siteIds(request, egress) : undefined;
   if (facts && ids) facts.siteIds = ids;
   const requestId = facts?.requestId ?? randomUUID();
   const started = performance.now();
@@ -177,6 +182,14 @@ export function beginSiteRequest(request?: IncomingMessage, response?: ServerRes
         event: "game_forward",
         backend: observation ? GAME_PRODUCT : "gateway",
         ...(detailed && { request_id: requestId, ...ids, edge_ids_verified: false, status }),
+        ...(detailed &&
+          request &&
+          !reply &&
+          status !== null &&
+          status >= 400 && {
+            route_namespace: routeIntent(request.url?.split("?", 1)[0] ?? "", request.method)
+              .route_namespace,
+          }),
         upstream_status: reply?.statusCode ?? null,
         duration_ms: performance.now() - started,
         request_started_at: new Date(startedAt).toISOString(),
@@ -361,6 +374,11 @@ export function observeRequest(
             : "unknown",
       ...facts.client,
       bot_signal: "unavailable",
+      ...(status !== null &&
+        status >= 400 &&
+        facts.upstreamStatus === null && {
+          cloudflare_egress: facts.siteIds?.cloudflare_egress,
+        }),
       cf_ray: facts.siteIds?.cf_ray ?? null,
       ...facts.mount?.fields(),
       alb_trace: facts.siteIds?.alb_trace ?? null,

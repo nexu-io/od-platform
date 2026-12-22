@@ -5,8 +5,12 @@ import { beginSiteRequest } from "./request-observation.ts";
 
 const active = new WeakMap<Duplex, ServerResponse>();
 
-export function identifySiteError(request: IncomingMessage, response: ServerResponse) {
-  const log = beginSiteRequest(request, response);
+export function identifySiteError(
+  request: IncomingMessage,
+  response: ServerResponse,
+  egress?: boolean | null,
+) {
+  const log = beginSiteRequest(request, response, egress);
   response.setHeader("X-OD-Request-Id", log.requestId);
   response.once("finish", () => log.record(response.statusCode));
 }
@@ -31,8 +35,8 @@ export class SiteResponse extends ServerResponse {
   }
 }
 
-export function rawSiteError(status: number, request?: IncomingMessage) {
-  const log = beginSiteRequest(request);
+export function rawSiteError(status: number, request?: IncomingMessage, egress?: boolean | null) {
+  const log = beginSiteRequest(request, undefined, egress);
   log.record(status);
   return `HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\nX-OD-Request-Id: ${log.requestId}\r\n\r\n`;
 }

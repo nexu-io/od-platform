@@ -191,3 +191,55 @@ it("keeps no-store and no-transform on Studio event streams", async () => {
   expect(reply.headers["cache-control"]).toBe("no-store, no-transform");
   expect(reply.headers["x-accel-buffering"]).toBe("no");
 });
+
+it("forwards a signed OAuth POST from a Cloudflare IPv6 client", async () => {
+  const target = "/studio/oauth";
+  const client = "2a06:98c0:3600::103";
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (req, res) => res.end(req.headers["x-forwarded-for"]),
+    studioSite.proxyChain,
+  );
+  const reached = vi.fn<() => void>();
+  site.upstreamServer.on("request", reached);
+  const reply = await site.read(
+    target,
+    {
+      host: new URL(studioSite.origin).host,
+      ...studioProof(key, target, "POST", client),
+    },
+    "POST",
+  );
+  expect([reply.status, reached.mock.calls.length, reply.body]).toEqual([200, 1, client]);
+});
+
+it("rejects absent, expired, replayed and mismatched proofs before reaching Game", async () => {
+  const target = "/studio/oauth";
+  const client = "2a06:98c0:3600::103";
+  const proof = (age = 0) => ({
+    host: new URL(studioSite.origin).host,
+    ...studioProof(key, target, "POST", client, age),
+  });
+  using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
+  const reached = vi.fn<() => void>();
+  site.upstreamServer.on("request", reached);
+  const prior = proof();
+  expect((await site.read(target, prior, "POST")).status).toBe(200);
+  expect(reached).toHaveBeenCalledOnce();
+  reached.mockClear();
+  const missing = new Map(Object.entries(proof()));
+  missing.delete("x-od-studio-signature");
+  for (const headers of [
+    Object.fromEntries(missing),
+    prior,
+    proof(61),
+    { ...proof(), "x-forwarded-for": visitor + ", 172.64.32.10", "cf-connecting-ip": visitor },
+    { ...proof(), "x-forwarded-for": client + ", 192.0.2.1" },
+    { ...proof(), "x-forwarded-for": visitor + ", " + client + ", 172.64.32.10" },
+    { ...proof(), "x-forwarded-for": "172.64.32.10" },
+    { ...proof(), "x-forwarded-for": "::, 172.64.32.10", "cf-connecting-ip": "::" },
+  ])
+    expect((await site.read(target, headers, "POST")).status).toBe(403);
+  expect(reached).not.toHaveBeenCalled();
+});
