@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   productionFixture,
@@ -284,4 +285,143 @@ it("rejects absent, expired, replayed and mismatched proofs before reaching Game
   ])
     expect((await site.read(target, headers, "POST")).status).toBe(403);
   expect(reached).not.toHaveBeenCalled();
+});
+
+const asset = "/studio/editor-assets/App-CO-Hr2Wy.js";
+const immutable = "public, max-age=31536000, immutable";
+const cdn = {
+  "CDN-Cache-Control": "public, max-age=3600",
+  "Cloudflare-CDN-Cache-Control": "public, max-age=3600",
+  "Surrogate-Control": "max-age=3600",
+};
+
+it.each([
+  ["GET", asset, 200, "text/javascript; charset=utf-8"],
+  ["HEAD", asset + "?v=1", 200, "application/javascript"],
+  ["GET", "/studio/editor-assets/App-CCca-hyU.css", 304, undefined],
+  ["HEAD", asset, 304, "text/javascript"],
+  ["GET", "/studio/editor-assets/Font-DFgc51Nt.woff2", 206, "font/woff2"],
+  ["GET", "/studio/editor-assets/image-a1b2_c3d.webp", 200, "image/webp"],
+] as const)(
+  "retains browser caching for %s %s (%i) and disables CDN caching",
+  async (method, target, code, type) => {
+    using site = await productionFixture(
+      flags,
+      undefined,
+      (_, res) => {
+        res
+          .writeHead(code, {
+            ...cdn,
+            "cache-control": immutable,
+            ...(type && { "content-type": type }),
+            etag: '"fixture"',
+          })
+          .end();
+      },
+      studioSite.proxyChain,
+    );
+    const reply = await site.read(
+      target,
+      {
+        host: new URL(studioSite.origin).host,
+        ...studioProof(key, target, method, visitor),
+      },
+      method,
+    );
+    expect(reply.status).toBe(code);
+    expect(reply.headers).toMatchObject({
+      "cache-control": immutable,
+      "cdn-cache-control": "no-store",
+      etag: '"fixture"',
+    });
+    expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
+    expect(reply.headers["surrogate-control"]).toBeUndefined();
+  },
+);
+
+it("keeps untrusted paths, private responses and non-assets out of the browser cache", async () => {
+  let code = 200;
+  let extra: Record<string, string> = {};
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (_, res) => {
+      res
+        .writeHead(code, {
+          ...cdn,
+          "cache-control": immutable,
+          "content-type": "text/javascript",
+          ...extra,
+        })
+        .end();
+    },
+    studioSite.proxyChain,
+  );
+  async function check(target: string, expected: number, method = "GET") {
+    const reply = await site.read(
+      target,
+      {
+        host: new URL(studioSite.origin).host,
+        ...studioProof(key, target, method, visitor),
+      },
+      method,
+    );
+    expect(reply.status).toBe(expected);
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect(reply.headers["cdn-cache-control"]).toBeUndefined();
+    expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
+  }
+  for (const target of [
+    "/studio/",
+    "/studio/auth/session",
+    "/studio/cloud-api/projects",
+    "/studio/guide-assets/viewer.js",
+    "/studio/editor-assets/main.js",
+    "/studio/editor-assets/epm-game-abcdefgh.webp",
+    "/studio/editor-assets/index-short.js",
+    "/studio/editor-assets/a-b1234567.js.map",
+    "/studio/editor-assets/%41pp-CO-Hr2Wy.js",
+    "/studio/editor-assets%2FApp-CO-Hr2Wy.js",
+    "/studio/editor-assets/nested/App-CO-Hr2Wy.js",
+    "/studio/editor-assets/app..test-CO-Hr2Wy.js",
+    "/studio/other/editor-assets/App-CO-Hr2Wy.js",
+  ])
+    await check(target, 200);
+  for (const traversal of ["..", "%2e%2e"])
+    await check("/studio/editor-assets/" + traversal + "/App-CO-Hr2Wy.js", 400);
+  await check(asset, 200, "POST");
+  for (code of [302, 404, 500]) await check(asset, code);
+  code = 200;
+  for (extra of [
+    { "set-cookie": "preference=dark" },
+    { "cache-control": "public, max-age=3600" },
+    { "cache-control": "immutable" },
+    { "cache-control": immutable + ", PRIVATE" },
+    { "cache-control": immutable + ', private="cookie"' },
+    { "cache-control": immutable + ", No-Store" },
+    { "content-type": "Text/HTML; charset=utf-8" },
+    { "content-type": "application/json" },
+  ])
+    await check(asset, code);
+  code = 304;
+  extra = { "content-type": "text/html" };
+  await check(asset, code);
+});
+
+it("prevents an upgraded Studio connection from inheriting asset cache directives", async () => {
+  using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
+  site.upstreamServer.once("upgrade", (_, socket) => {
+    socket.end(
+      "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+        "Cache-Control: public, immutable\r\nCDN-Cache-Control: public\r\n\r\n",
+    );
+  });
+  const req = site.start(asset, { ...signed(asset), connection: "Upgrade", upgrade: "websocket" });
+  const upgraded = once(req, "upgrade");
+  req.end();
+  const [reply, socket] = await upgraded;
+  socket.destroy();
+  expect(reply.statusCode).toBe(101);
+  expect(reply.headers["cache-control"]).toBe("no-store");
+  expect(reply.headers["cdn-cache-control"]).toBeUndefined();
 });

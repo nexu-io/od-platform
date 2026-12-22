@@ -342,6 +342,7 @@ function tunnel(
   data: Buffer,
   isolate: boolean,
   requestId: string,
+  studio: ProductionSite["studio"],
 ) {
   peer.on("error", () => client.destroy());
   if (client.destroyed || !client.writable) {
@@ -351,6 +352,7 @@ function tunnel(
   client.once("close", () => peer.destroy());
   peer.once("close", () => client.destroy());
   const headers = endToEnd(reply, isolate);
+  studio?.responseHeaders(reply, headers);
   headers["x-od-request-id"] = requestId;
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
@@ -366,16 +368,11 @@ function pipeGameResponse(
   response: ServerResponse,
   isolate: boolean,
   passthrough: boolean,
-  studio: boolean,
+  studio: ProductionSite["studio"],
 ) {
   const status = incoming.statusCode ?? 502;
   const headers = endToEnd(incoming, isolate);
-  if (studio) {
-    headers["cache-control"] = "no-store";
-    delete headers["cdn-cache-control"];
-    delete headers["cloudflare-cdn-cache-control"];
-    delete headers["access-control-max-age"];
-  }
+  studio?.responseHeaders(incoming, headers, response.req);
   if (
     passthrough &&
     /^text\/event-stream(?:\s*;|$)/iu.test(incoming.headers["content-type"] ?? "")
@@ -655,7 +652,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       observation.headers();
       noteGameForward(response, reply, observation);
       response.sendDate = false;
-      pipeGameResponse(incoming, response, isolate, passthrough, !!studio);
+      pipeGameResponse(incoming, response, isolate, passthrough, studio);
     }
     if (head) {
       const disconnect = () => client.destroy();
@@ -673,7 +670,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         observation.headers();
         response.detachSocket(client);
         record();
-        tunnel(client, head, peer, incoming, data, isolate, log.requestId);
+        tunnel(client, head, peer, incoming, data, isolate, log.requestId, studio);
       });
       outbound.end();
     } else if (navigation) {
@@ -694,6 +691,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       const destination = destinationFor(request, false);
       function reject(status: number) {
         identifySiteError(request, response, egress(request));
+        if (studio) response.setHeader("Cache-Control", "no-store");
         if (status === 503) response.setHeader("Connection", "close");
         response.writeHead(status).end();
       }
