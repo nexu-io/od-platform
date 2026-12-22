@@ -105,6 +105,26 @@ it("rejects ALB and non-Cloudflare proxy clients but accepts public Cloudflare e
   expect(seen).toEqual([worker]);
 });
 
+it("samples mounted client failures without adding response headers", async () => {
+  using warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  using site = await productionFixture({ ...forward, motion: true }, undefined, undefined, chain);
+  for (const path of ["/motion", "/motion/_svc/auth/login"]) {
+    const reply = await site.read(path, headers("invalid"));
+    expect(reply.status).toBe(400);
+    expect(reply.headers["x-od-request-id"]).toBeUndefined();
+  }
+  expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    {
+      event: "site_request_rejected",
+      status: 400,
+      request_id: expect.any(String),
+      reason: "invalid_client",
+      hop: "client",
+      hop_class: "malformed",
+    },
+  ]);
+});
+
 it("keeps strict resolution outside two-hop Cloudflare passthrough", async () => {
   const client = headers(worker);
   using site = await productionFixture(forward, undefined, undefined, chain);
