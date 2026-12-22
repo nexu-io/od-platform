@@ -91,7 +91,7 @@ The CLI and gateway encode it losslessly as `prod-sha256-<hex>` in the schema
 ## Build the dedicated production Studio gateway
 
 Use **Publish gateway image** on `main` after the dedicated Studio runtime
-([#433](https://github.com/nexu-io/od-platform/pull/433)) and this workflow
+([#438](https://github.com/nexu-io/od-platform/pull/438)) and this workflow
 are both on the reviewed main commit. Use the standalone main port of the runtime.
 A feature branch SHA cannot be published here.
 Confirm the approved 40-character lowercase SHA is still the main tip and that

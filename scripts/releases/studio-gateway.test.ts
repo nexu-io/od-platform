@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -59,20 +60,24 @@ it("isolates Studio from host, Test, composition, bootstrap and registration", (
 });
 
 function invoke(command: string, args: string[], env = {}, cwd = ".") {
-  return spawnSync("bash", ["-euo", "pipefail", "-c", 'source "$0"; ' + command, script, ...args], {
-    cwd,
-    env: {
-      PATH: "/usr/bin:/bin",
-      GITHUB_SHA: sha,
-      STUDIO_SOURCE: sha,
-      GITHUB_RUN_ID: "42",
-      GITHUB_RUN_ATTEMPT: "2",
-      GITHUB_REF: ref,
-      GITHUB_WORKFLOW_REF: workflowRef,
-      ...env,
+  return spawnSync(
+    "bash",
+    ["--norc", "-euo", "pipefail", "-c", 'source "$0"; ' + command, script, ...args],
+    {
+      cwd,
+      env: {
+        PATH: "/usr/bin:/bin",
+        GITHUB_SHA: sha,
+        STUDIO_SOURCE: sha,
+        GITHUB_RUN_ID: "42",
+        GITHUB_RUN_ATTEMPT: "2",
+        GITHUB_REF: ref,
+        GITHUB_WORKFLOW_REF: workflowRef,
+        ...env,
+      },
+      encoding: "utf8",
     },
-    encoding: "utf8",
-  });
+  );
 }
 
 it("requires the approved full main revision and a Studio-capable Dockerfile", () => {
@@ -147,3 +152,61 @@ it("binds the verified Studio receipt to a dedicated digest-only Orbit handoff",
   writeFileSync(join(temp.path, facade["react-router"]), "changed");
   expect(receipt().status).not.toBe(0);
 });
+
+it.each([true, false])(
+  "checks the pulled image identity before issuing a receipt (match=%s)",
+  async (matches) => {
+    using temp = tempDirectory("od-studio-pull-");
+    const runtime = join(temp.path, "runtime");
+    mkdirSync(runtime);
+    writeFileSync(join(runtime, "production-host.tar"), "");
+    await documentHost(join(temp.path, "shell"));
+    const push = parse(workflow).jobs.publish.steps.find(
+      (step: { id?: string }) => step.id === "push",
+    );
+    const digest = "sha256:" + "d".repeat(64);
+    const id = "sha256:" + "c".repeat(64);
+    const result = invoke(
+      `
+    gh() { echo "$GITHUB_SHA"; }
+    docker() {
+      case "$1 $2" in
+        "load -i"|"tag $RUNTIME_ID"|"rm container") ;;
+        "login ghcr.io") cat >/dev/null ;;
+        "push $IMAGE:prod-studio-$GITHUB_SHA-42-2") echo "tag digest: $DIGEST" ;;
+        "pull $IMAGE@$DIGEST") touch "$RUNNER_TEMP/pulled" ;;
+        "image inspect")
+          case "$3" in
+            "$LOCAL_IMAGE") echo "$RUNTIME_ID" ;;
+            "$RUNTIME_ID") jq -n --arg sha "$GITHUB_SHA" '[{Os:"linux",Architecture:"amd64",Config:{Labels:{"ai.open-design.gateway":"production-studio","org.opencontainers.image.revision":$sha}}}]' ;;
+            "$IMAGE@$DIGEST") echo "$PULLED_ID" ;;
+            *) return 2 ;;
+          esac ;;
+        "create $IMAGE@$DIGEST") touch "$RUNNER_TEMP/created"; echo container ;;
+        "cp container:/app/shell") ;;
+        *) return 2 ;;
+      esac
+    }
+    ` + push.run,
+      [],
+      {
+        IMAGE: image,
+        LOCAL_IMAGE: "production-studio:" + sha,
+        ARCHIVE_SHA: createHash("sha256").digest("hex"),
+        RUNTIME_ID: id,
+        PULLED_ID: matches ? id : "sha256:" + "e".repeat(64),
+        DIGEST: digest,
+        GH_TOKEN: "",
+        GITHUB_ACTOR: "fixture",
+        GITHUB_OUTPUT: join(temp.path, "output"),
+        RUNNER_TEMP: temp.path,
+      },
+    );
+    expect(result.stderr).toBe("");
+    expect(existsSync(join(temp.path, "pulled"))).toBe(true);
+    expect(result.status).toBe(matches ? 0 : 1);
+    expect(existsSync(join(temp.path, "created"))).toBe(matches);
+    expect(existsSync(join(temp.path, "receipt.json"))).toBe(matches);
+    expect(existsSync(join(temp.path, "output"))).toBe(matches);
+  },
+);
