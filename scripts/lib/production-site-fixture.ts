@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
   createServer,
@@ -46,7 +47,7 @@ async function listen(server: Server) {
 
 export const direct = "127.0.0.1/32";
 export const client = "192.0.2.18";
-function siteClient(address: URL, host: string) {
+export function siteClient(address: URL, host: string) {
   function start(path: string, headers: Record<string, string> = {}, method = "GET") {
     return request(address, {
       path,
@@ -124,5 +125,50 @@ export async function productionFixture(
       gateway.close();
       if (typeof handler === "function") original[Symbol.dispose]();
     },
+  };
+}
+export const studioSite = {
+  origin: "https://studio-origin.open-design.ai",
+  publicOrigin: "https://open-design.ai",
+  proxyChain: direct + ";172.64.0.0/13,2a06:98c0::/29",
+};
+
+export function studioEnvironment(key: Buffer) {
+  return {
+    OD_DEPLOYMENT_ENV: "prod",
+    OD_STUDIO_SAME_SITE_ENABLED: "1",
+    OD_STUDIO_SITE: JSON.stringify(studioSite),
+    OD_PROD_PROXY_CHAIN: studioSite.proxyChain,
+    OD_PROD_FULL_SITE: "1",
+    OD_PROD_GAME_MOUNT: "0",
+    OD_PROD_MOTION_MOUNT: "0",
+    OD_ACCOUNT_ROLLOUT: "0",
+    OD_STUDIO_SAME_SITE_SIGNING_KEY: key.toString("hex"),
+  };
+}
+
+export function studioProof(
+  key: Buffer,
+  target: string,
+  method: string,
+  visitor: string,
+  age = 0,
+  includeClient = true,
+) {
+  const origin = studioSite.publicOrigin;
+  const gateway = studioSite.origin;
+  const timestamp = String(Math.floor(Date.now() / 1000) - age);
+  const nonce = randomBytes(16).toString("hex");
+  const input = ["v2", timestamp, nonce, method, origin, gateway, target, visitor].join("\n");
+  const mac = createHmac("sha256", key).update(input).digest("hex");
+  return {
+    "x-forwarded-host": new URL(origin).host,
+    "x-forwarded-proto": "https",
+    "x-forwarded-for": visitor + ", 172.64.32.10",
+    "cf-connecting-ip": visitor,
+    "x-original-uri": target,
+    "x-od-studio-hop": "1",
+    "x-od-studio-signature": ["v2", timestamp, nonce, mac].join("."),
+    ...(includeClient && { "x-od-studio-client-ip": visitor }),
   };
 }

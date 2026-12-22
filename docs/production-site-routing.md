@@ -24,6 +24,71 @@ Before first traffic and for any shared gateway replacement or rollback, follow
 [Shared gateway rotation and rollback](production-app-delivery.md#shared-gateway-rotation-and-rollback).
 Check both Game and Motion documents on each Ready Pod before retiring a binding.
 
+## Dedicated same-site Studio gateway
+
+The platform team owns this separate, default-off release. The ordinary
+production host and sm Test images cannot enable it at runtime. Build the
+Dockerfile `runtime` target for linux/amd64 from a reviewed revision with
+`OD_PROD_REMOTE_HOST=1`, `OD_STUDIO_GATEWAY=1` and `OD_PLATFORM_SOURCE=<full SHA>`.
+The standard production publisher does not pass the Studio build argument.
+Use a separate approved image digest and Helm release `od-platform-gateway-studio`.
+Keep the existing `apps.open-design.ai` release unchanged.
+
+| Runtime setting                                                    | Required value for this release                                                                                                                                      |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                                                             | `4173` behind Service port 80                                                                                                                                        |
+| `OD_DEPLOYMENT_ENV`                                                | `prod`                                                                                                                                                               |
+| `OD_STUDIO_SAME_SITE_ENABLED`                                      | `1` (defaults to `0`)                                                                                                                                                |
+| `OD_PROD_FULL_SITE`                                                | `1`                                                                                                                                                                  |
+| `OD_PROD_GAME_MOUNT`, `OD_PROD_MOTION_MOUNT`, `OD_ACCOUNT_ROLLOUT` | `0` each                                                                                                                                                             |
+| `OD_PROD_PROXY_CHAIN`                                              | ALB CIDRs followed by Cloudflare CIDRs, separated by a semicolon. Separate ranges within each hop with commas.                                                       |
+| `OD_STUDIO_SITE`                                                   | JSON with `origin` set to `https://studio-origin.open-design.ai`, `publicOrigin` set to `https://open-design.ai` and `proxyChain` identical to `OD_PROD_PROXY_CHAIN` |
+| `OD_STUDIO_SAME_SITE_SIGNING_KEY`                                  | Independent production Secret shared with the production Router, 32 bytes encoded as 64 lowercase hex characters                                                     |
+
+Omit Test, preview, pointer, archive, mounted delivery and
+`OD_STUDIO_ROUTER_SIGNING_KEY` settings. The dedicated image refuses to start
+without explicit enablement and a valid configuration. For rollback, stop
+routing Studio traffic at the Router before retiring the separate release.
+Keep the signing key out of Helm values, logs and traces.
+
+Send direct GET probes to `/readyz` (ALB readiness) and `/healthz` (liveness)
+without `X-Forwarded-For`. All business requests including WebSocket upgrades
+require the same v2 HMAC and 60-second clock window as the
+Router. Sign the following UTF-8 fields joined with a newline and no final newline
+using HMAC-SHA256 and the decoded key. Use `v2`, Unix seconds, a random 16-byte
+lowercase hex nonce, method, public origin, gateway origin, raw path with query
+and visitor IP. Send `v2.<seconds>.<nonce>.<hex mac>` in `X-OD-Studio-Signature`.
+Nonce replay protection is per process, with no shared state across replicas. Send one `X-OD-Studio-Hop: 1`,
+`X-Forwarded-Host: open-design.ai`, `X-Forwarded-Proto: https` and the exact
+target in `X-Original-URI`. The socket peer must be the ALB. At the gateway
+`X-Forwarded-For` must contain the visitor followed by Cloudflare. The visitor
+must match both `CF-Connecting-IP` and the signed `X-OD-Studio-Client-IP`.
+
+Only `/studio` and its descendants reach
+`http://opengame-api.opengame.svc.cluster.local:80`. This includes
+`/studio/auth/`, `/studio/cloud-api/`, `/studio/motion-api/` and
+`/studio/design-api/`. Root APIs and `/studio-assets` are excluded.
+The gateway preserves the prefix, raw query, browser cookies and upstream
+response, removes Router proof headers and sets Host and X-Forwarded-Host
+to `studio-origin.open-design.ai`, X-OD-Public-Origin to `https://open-design.ai`
+and X-Forwarded-For and X-Real-IP to the signed visitor.
+
+The Router can keep only `GET /studio/auth/session`, `POST /studio/auth/logout`
+and their OPTIONS preflights while pages are disabled. Each request needs its
+own signature, independent of earlier navigation. Forward Origin and preflight
+headers to Game for its existing origin and credential checks. Return the
+upstream CORS decision, force `Cache-Control: no-store` and suppress cache
+overrides and preflight max-age. Keep the gateway running until these routes
+have drained.
+
+The ExternalSecret reads the JSON property named after the signing variable.
+Confirm the approved AWS VersionId against the Router binding and the ESO
+version mapping before admitting traffic. Check Ready, successful refresh and
+four newly started Ready Pods with the approved digest. Changing the Secret
+does not refresh an existing process environment. Verify endpoints, direct
+probes, signed requests and unsigned rejection on each replica. On any mismatch
+keep the entry closed and recover both sides under the approved rollback plan.
+
 ## Request ownership
 
 - Direct probes use gateway `/healthz` without X-Forwarded-For. ALB and rollout

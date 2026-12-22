@@ -8,7 +8,7 @@ import {
   productionStudio,
 } from "../../../registry/production-site.ts";
 import { motionMount } from "../../../registry/shell-mount.ts";
-import type { readProductionSite } from "./env.ts";
+import { studioGateway, type readProductionSite } from "./env.ts";
 import { checkedRoute } from "./game-full-site-route.ts";
 import { motionServicePath } from "./motion-mount.ts";
 import { acceptsHtml } from "./shell.ts";
@@ -70,6 +70,7 @@ export function passthroughOnly(site: ProductionSite) {
 }
 
 export function productionRoute(request: IncomingMessage, site: ProductionSite, upgrade: boolean) {
+  if (studioGateway) return site.studio?.route(request, upgrade) ?? "invalid";
   const bases = [
     "/healthz",
     "/readyz",
