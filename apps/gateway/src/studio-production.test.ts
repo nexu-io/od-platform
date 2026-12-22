@@ -11,9 +11,10 @@ import { siteMount } from "./production-route.ts";
 
 vi.hoisted(() => vi.stubEnv("OD_STUDIO_GATEWAY", "1"));
 
+const key = randomBytes(32);
+
 beforeEach(() => {
-  for (const [name, value] of Object.entries(studioEnvironment(randomBytes(32))))
-    vi.stubEnv(name, value);
+  for (const [name, value] of Object.entries(studioEnvironment(key))) vi.stubEnv(name, value);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -63,10 +64,8 @@ it.each([
 });
 
 it("rejects direct connections even with valid Router proof and forged proxy headers", async () => {
-  const key = randomBytes(32);
   const proxyChain = "192.0.2.0/24;172.64.0.0/13";
   vi.stubEnv("OD_STUDIO_SITE", JSON.stringify({ ...studioSite, proxyChain }));
-  vi.stubEnv("OD_STUDIO_SAME_SITE_SIGNING_KEY", key.toString("hex"));
   using site = await productionFixture(
     { forward: true, motion: false, game: false },
     undefined,
@@ -82,4 +81,113 @@ it("rejects direct connections even with valid Router proof and forged proxy hea
   };
   expect((await site.read(target, headers, "POST")).status).toBe(403);
   expect(reached).not.toHaveBeenCalled();
+});
+
+const flags = { forward: true, motion: false, game: false };
+const visitor = "203.0.113.32";
+function signed(target: string, age = 0) {
+  return {
+    host: new URL(studioSite.origin).host,
+    ...studioProof(key, target, "GET", visitor, age),
+  };
+}
+
+it("keeps a future-dated nonce until the last valid second", async () => {
+  using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
+  const target = "/studio/";
+  const now = Date.now();
+  using clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const proof = signed(target, -60);
+  expect((await site.read(target, signed(target, -61))).status).toBe(403);
+  expect((await site.read(target, proof)).status).toBe(200);
+  clock.mockReturnValue(now + 120_000);
+  expect((await site.read(target, signed(target, 60))).status).toBe(200);
+  expect((await site.read(target, proof)).status).toBe(403);
+});
+
+it("rejects a valid Router proof for another visitor on a consistent proxy chain", async () => {
+  using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
+  const target = "/studio/";
+  const proof = signed(target);
+  const other = "192.0.2.18";
+  expect(
+    (
+      await site.read(target, {
+        ...proof,
+        "cf-connecting-ip": other,
+        "x-forwarded-for": other + ", 172.64.32.10",
+      })
+    ).status,
+  ).toBe(403);
+  expect((await site.read(target, signed(target))).status).toBe(200);
+});
+
+it.each([
+  ["/studio/motion", 200, 2],
+  ["/studio/auth", 502, 1],
+  ["/studio/auth/callback?code=fixture", 502, 1],
+  ["/studio/%61uth/callback", 502, 1],
+  ["/studio/au%74h%2Fcallback", 502, 1],
+  ["/studio/cloud-api/projects", 502, 1],
+] as const)("limits reused-socket navigation attempts on %s", async (target, status, count) => {
+  const sockets: unknown[] = [];
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (req, res) => {
+      sockets.push(req.socket);
+      if (sockets.length === 2) req.socket.destroy();
+      else res.end("ok");
+    },
+    studioSite.proxyChain,
+  );
+  const read = (url: string) =>
+    site.read(url, {
+      ...signed(url),
+      "sec-fetch-dest": "document",
+      "sec-fetch-mode": "navigate",
+    });
+  expect((await read("/studio/")).status).toBe(200);
+  const reply = await read(target);
+  expect(sockets[1]).toBe(sockets[0]);
+  expect(reply.status).toBe(status);
+  expect(sockets).toHaveLength(count + 1);
+});
+
+it("preserves error bytes and status while disabling caching", async () => {
+  const target = "/studio/auth/session";
+  const body = Buffer.from([0, 254, 13, 10, 255]);
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (_, res) => {
+      res.writeHead(409, { "Cache-Control": "public" }).end(body);
+    },
+    studioSite.proxyChain,
+  );
+  const reply = await site.read(target, signed(target));
+  expect(reply.status).toBe(409);
+  expect(reply.data).toEqual(body);
+  expect(reply.headers["cache-control"]).toBe("no-store");
+});
+
+it("keeps no-store and no-transform on Studio event streams", async () => {
+  const target = "/studio/cloud-api/events";
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (_, res) => {
+      res
+        .writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "public, max-age=60",
+        })
+        .end("data: 1\n\n");
+    },
+    studioSite.proxyChain,
+  );
+  const reply = await site.read(target, { ...signed(target), accept: "text/event-stream" });
+  expect(reply.status).toBe(200);
+  expect(reply.headers["cache-control"]).toBe("no-store, no-transform");
+  expect(reply.headers["x-accel-buffering"]).toBe("no");
 });

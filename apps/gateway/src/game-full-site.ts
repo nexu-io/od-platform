@@ -349,7 +349,11 @@ function publicPageRejection({ method, headers, url }: IncomingMessage) {
   if (!allowsPublicHtml(headers.accept)) return "accept";
 }
 
-function documentNavigation({ method, headers, url }: IncomingMessage, origin: URL) {
+function documentNavigation(
+  { method, headers, url }: IncomingMessage,
+  origin: URL,
+  studio: boolean,
+) {
   if (
     (method !== "GET" && method !== "HEAD") ||
     headers["sec-fetch-dest"] !== "document" ||
@@ -363,10 +367,12 @@ function documentNavigation({ method, headers, url }: IncomingMessage, origin: U
     return false;
   // Firefox sends document navigation headers even for <a download> exports.
   const target = url && URL.parse(url, origin);
+  if (!target || target.origin !== origin.origin) return false;
+  const path = studio ? decodeURIComponent(target.pathname) : target.pathname;
+  // An auth callback can consume a single-use code even when the upstream disconnects.
+  if (studio && /^\/studio\/auth(?:[/?#]|$)/iu.test(path)) return false;
   return (
-    !!target &&
-    target.origin === origin.origin &&
-    !/\/(?:(?:[\w-]+-)?api|exports?|downloads?)(?:\/|$)|\.zip$/iu.test(target.pathname) &&
+    !/\/(?:(?:[\w-]+-)?api|exports?|downloads?)(?:\/|$)|\.zip$/iu.test(path) &&
     !target.searchParams.has("download") &&
     !target.searchParams.has("raw")
   );
@@ -408,20 +414,20 @@ function pipeGameResponse(
 ) {
   const status = incoming.statusCode ?? 502;
   const headers = endToEnd(incoming, isolate);
-  if (
-    passthrough &&
-    /^text\/event-stream(?:\s*;|$)/iu.test(incoming.headers["content-type"] ?? "")
-  ) {
-    headers["x-accel-buffering"] = "no";
-    const control = incoming.headers["cache-control"];
-    if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
-      headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
-  }
   if (studio) {
     headers["cache-control"] = "no-store";
     delete headers["cdn-cache-control"];
     delete headers["cloudflare-cdn-cache-control"];
     delete headers["access-control-max-age"];
+  }
+  if (
+    passthrough &&
+    /^text\/event-stream(?:\s*;|$)/iu.test(incoming.headers["content-type"] ?? "")
+  ) {
+    headers["x-accel-buffering"] = "no";
+    const control = studio ? "no-store" : incoming.headers["cache-control"];
+    if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
+      headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
   }
   response.writeHead(status, headers);
   response.flushHeaders();
@@ -531,7 +537,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         return;
       }
     }
-    const navigation = !studio && !head && documentNavigation(request, origin);
+    const navigation = !head && documentNavigation(request, origin, !!studio);
     const options = {
       path: request.url,
       method: request.method,
