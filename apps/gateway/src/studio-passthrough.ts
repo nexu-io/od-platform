@@ -48,7 +48,7 @@ function studioVerifier(value: string | undefined) {
       headers["x-forwarded-host"] !== publicHost ||
       headers["x-forwarded-proto"] !== "https" ||
       headers["x-original-uri"] !== request.url ||
-      headers["x-forwarded-for"]?.split(",").length !== 2 ||
+      headersDistinct["x-forwarded-for"]?.[0]?.split(",").length !== 2 ||
       !headers["cf-connecting-ip"] ||
       headers["x-od-studio-hop"] !== "1" ||
       headers.forwarded !== undefined ||
