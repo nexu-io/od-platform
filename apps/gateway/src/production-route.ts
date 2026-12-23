@@ -28,6 +28,12 @@ const testMount = {
 };
 
 export function siteMount(site: ProductionSite) {
+  if (site.studio)
+    return {
+      ...productionMount,
+      exitOrigin: site.studio.origin,
+      gameService: site.studio.gameService,
+    };
   return site.test
     ? { ...testMount, exitOrigin: site.testOrigin ?? overlay.origin }
     : {

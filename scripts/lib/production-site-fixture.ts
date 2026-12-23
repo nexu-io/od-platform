@@ -154,9 +154,10 @@ export function studioProof(
   visitor: string,
   age = 0,
   includeClient = true,
+  site = studioSite,
 ) {
-  const origin = studioSite.publicOrigin;
-  const gateway = studioSite.origin;
+  const origin = site.publicOrigin;
+  const gateway = site.origin;
   const timestamp = String(Math.floor(Date.now() / 1000) - age);
   const nonce = randomBytes(16).toString("hex");
   const input = ["v2", timestamp, nonce, method, origin, gateway, target, visitor].join("\n");

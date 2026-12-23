@@ -1,4 +1,5 @@
 import { readServiceUpstreams } from "./service-upstreams.ts";
+import fixedTest from "../../../registry/fixed-test-site.json" with { type: "json" };
 import { sameSiteRouter } from "./studio-passthrough.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
@@ -728,12 +729,11 @@ export function readProductionSite() {
       (flags.every((flag) => flag === undefined) || (!test && env.OD_PROD_APP_DELIVERY !== "1")))
   )
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
-  const fixedTestHost = "open-design-all-in-one.open-design.powerformer.net";
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
-      (testHost !== new URL(overlay.origin).host && testHost !== fixedTestHost) ||
-      (testHost === fixedTestHost &&
+      (testHost !== new URL(overlay.origin).host && testHost !== fixedTest.host) ||
+      (testHost === fixedTest.host &&
         (OD_PROD_MOTION_MOUNT !== "0" || OD_PROD_GAME_MOUNT !== "0" || accountRollout)) ||
       flags.includes(undefined) ||
       !OD_PROD_PROXY_CHAIN ||
@@ -763,7 +763,7 @@ export function readProductionSite() {
   if (flags.some((value) => value !== undefined && value !== "0" && value !== "1"))
     throw new Error("Production site switches must be 0 or 1");
   if (
-    (!test && process.env.OD_DEPLOYMENT_ENV !== "prod") ||
+    (!test && !studio && env.OD_DEPLOYMENT_ENV !== "prod") ||
     readMotionMount() ||
     process.env.OD_GAME_FULL_SITE_URL
   )
