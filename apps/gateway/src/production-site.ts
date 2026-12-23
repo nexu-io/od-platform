@@ -91,8 +91,9 @@ export function productionRequestListener(
   site: ProductionSite,
   overrideGlobalObjects = true,
 ) {
+  const deployment = site.test ? "test" : (site.studio?.deployment ?? "prod");
   if (site.test) checkTestSite(options);
-  else if (options.mount || options.deployment !== "prod")
+  else if (options.mount || options.deployment !== deployment)
     throw new Error("Invalid production site");
   const origin = new URL(siteMount(site).exitOrigin);
   const rejected = siteRejectionLogger();
@@ -101,7 +102,7 @@ export function productionRequestListener(
   const game = site.game && productGateway(scoped, site, true, Boolean(motion));
   const probes = createGateway({
     registry: { products: [] },
-    deployment: site.test ? "test" : "prod",
+    deployment,
     ...(options.isShuttingDown && { isShuttingDown: options.isShuttingDown }),
     ...(options.isDraining && { isDraining: options.isDraining }),
     ...(options.releaseId && { releaseId: options.releaseId }),
