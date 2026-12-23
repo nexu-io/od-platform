@@ -10,6 +10,10 @@
           "types": "./dist/index.d.ts",
           "default": "./dist/index.js"
         },
+        "./rollout": {
+          "types": "./dist/rollout.d.ts",
+          "default": "./dist/rollout.js"
+        },
         "./testing": {
           "types": "./dist/testing.d.ts",
           "default": "./dist/testing.js"
@@ -20,7 +24,7 @@
       },
       "dependencies": {},
       "sources": {
-        "packages/contracts/package.json": "fe59af9e2e52734a1a7a892587f4453b96dd2ebbf64a8addc80c80d455c101e7",
+        "packages/contracts/package.json": "27404edf4525a7bd895c55c20d653fd4dac7e1d52135cd6690fb7dd509985b9a",
         "packages/contracts/src/bridge.ts": "cc207cf08000cf2850065c4cd30d88dd09a6ed44f953f1d3d4687ddcf1f2dbff",
         "packages/contracts/src/capabilities/billing.ts": "69ad15b7f15e33e3eed70f1bbeb348bfc766c67ff299c1113642aeb04a56e94a",
         "packages/contracts/src/capabilities/catalog.ts": "418558d0c95fd7663bae736af2faa2390cd6327455de5225e27016c56be5f8e9",
@@ -46,6 +50,8 @@
         "packages/contracts/src/paths.ts": "edaf0bfec44469393833e8f42ce12c87cbdd288baf46643a3ece4205b8e2117c",
         "packages/contracts/src/product-binding.ts": "30a5c0e43df4b9e180db0bfb7a9eac64bcabcf4bcaacd26faa94f7c1b132d7bd",
         "packages/contracts/src/registry.ts": "19c43ded295c980734b41509dcb3d3ce3799e4306d5d614255537464132e5f48",
+        "packages/contracts/src/rollout/index.ts": "1480ddadc4986560465d3bceffcc823494c45b5674d811bfd2ccede708f5e3e1",
+        "packages/contracts/src/rollout/vectors.ts": "92416dfbbdf87bc5bbeb5d72ed5f11b461b338454a6abb0825e38ae53e6b1ac0",
         "packages/contracts/src/startup-markup.ts": "e83b1b9c2f95813c12dc0687d6636e3e49b65329930640c4e3934f269ab22c46",
         "packages/contracts/src/testing/check-host.ts": "c248be39c860ae5d51677fc40fc1db01a8211cb2fe72c6c3052f93df77f66fc8",
         "packages/contracts/src/testing/check-product.ts": "37bcd786ada1bb9e113e0dcaa18e1ef59d9e97dba2ef1125ecdd3fc290c124f9",
@@ -58,11 +64,12 @@
         "packages/contracts/src/testing/index.ts": "368d9e328f8c9b740f1f1a414571b9a2183c835346694929b751fcabbe0ef8f9",
         "packages/contracts/src/testing/runtime-effects.ts": "bbf6a0a3153b4f78057c909e49c3a842dc4ef61fa44ec2964e8dcb29560258d6",
         "packages/contracts/tsconfig.json": "f8e33b00f728ca64f4190347a5ee489acf5ec5c5a9fea187c5aa9abcc8298dfe",
-        "packages/contracts/tsdown.config.ts": "b9275cda40d947ac5a3eb6d744aee3c43f7fccbea0e16105047744c2198673e4",
+        "packages/contracts/tsdown.config.ts": "366cefeda9599abaddf5555b12eecadcc9e211435cbf8de8d2346ac1f78ca2ff",
         "tsconfig.base.json": "2b8e3dcb8915ef378ef2c82a73453dee15a329c55d3450289b88386601e2615c"
       },
       "apiSnapshots": {
         "packages/contracts/api/contracts-capabilities.api.d.ts": "3b1c3d0b27c0c8a9e08d96f2a1d81bd804d8bb2a7d95a7b02fa15957b122d80e",
+        "packages/contracts/api/contracts-rollout.api.d.ts": "636effdf864984007d3e182a130d36d8030c798cf98771c3c7eb97599921a07d",
         "packages/contracts/api/contracts-testing.api.d.ts": "25a45b6d9d34de55e0f197d61aad0591db1c18c39d9f9b991111b6a5d7b75d41",
         "packages/contracts/api/contracts.api.d.ts": "0d531fdcee06d503ff21f5d3a38f2362a83f35dc48096e5b864889737c00d00f"
       },
