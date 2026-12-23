@@ -513,7 +513,10 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         return;
       }
     }
-    const route = upstreams && serviceRoute(request.url ?? "", !!studio);
+    const route =
+      upstreams || studio?.deployment === "test"
+        ? serviceRoute(request.url ?? "", !!studio)
+        : undefined;
     if (route === "forbidden") {
       response.once("finish", () => log.record(403));
       response.writeHead(403, { "Cache-Control": "no-store" }).end();

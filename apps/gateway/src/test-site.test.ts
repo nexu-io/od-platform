@@ -145,6 +145,10 @@ it("pins the separate Fixed Test host to passthrough-only mode in Test", async (
   vi.stubEnv("OD_PROD_FULL_SITE", "0");
   expect(readProductionSite()).toMatchObject({ forward: false, motion: false, game: false });
   vi.stubEnv("OD_PROD_FULL_SITE", "1");
+  expect(siteMount(readProductionSite()!)).toMatchObject({
+    exitOrigin: "https://" + fixed,
+    gameService: "http://opengame-api.open-design.svc.cluster.local",
+  });
   for (const [key, value] of [
     ["OD_PROD_MOTION_MOUNT", "1"],
     ["OD_PROD_GAME_MOUNT", "1"],

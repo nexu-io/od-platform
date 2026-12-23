@@ -29,10 +29,10 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
 With `OD_PROD_FULL_SITE=1`, set either or both internal service origins at startup.
 Both default to absent. Each owns its exact path and descendants only.
 
-| Setting                  | Example                                                    | Path          |
-| ------------------------ | ---------------------------------------------------------- | ------------- |
-| `OD_DESIGN_UPSTREAM_URL` | `http://opendesign-api.open-design.svc.cluster.local:4173` | `/api/design` |
-| `OD_OPENTV_UPSTREAM_URL` | `http://opentv-api.open-design.svc.cluster.local:4173`     | `/api/opentv` |
+| Setting                  | Example                                               | Path          |
+| ------------------------ | ----------------------------------------------------- | ------------- |
+| `OD_DESIGN_UPSTREAM_URL` | `http://opendesign-api.open-design.svc.cluster.local` | `/api/design` |
+| `OD_OPENTV_UPSTREAM_URL` | `http://opentv-api.open-design.svc.cluster.local`     | `/api/opentv` |
 
 Use HTTP or HTTPS with a single service name, a Kubernetes name ending in
 `.svc` or `.svc.cluster.local`, or a private or loopback IP. A port and a
@@ -51,7 +51,8 @@ job status URL) under `/studio`, the service itself applies the `/studio`
 prefix from `X-OD-Public-Origin`. Setting either origin without
 `OD_PROD_FULL_SITE=1` has no routing effect and logs a startup warning.
 Unconfigured APIs and `/opentv-app` stay with OpenGame, retaining any Studio
-prefix. Remove both settings to restore the original routing.
+prefix. Removing both settings restores the original routing on the ordinary and
+production Studio gateways. Fixed Test Studio always blocks its internal API.
 
 ## Dedicated same-site Studio gateway
 
@@ -63,7 +64,7 @@ The standard production publisher does not pass the Studio build argument.
 Use a separate approved image digest and Helm release `od-platform-gateway-studio`.
 Keep the existing `apps.open-design.ai` release unchanged.
 
-| Runtime setting                                                    | Required value for this release                                                                                                                                      |
+| Production runtime setting                                         | Required value for this release                                                                                                                                      |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PORT`                                                             | `4173` behind Service port 80                                                                                                                                        |
 | `OD_DEPLOYMENT_ENV`                                                | `prod`                                                                                                                                                               |
@@ -80,6 +81,37 @@ without explicit enablement and a valid configuration. For rollback, stop
 routing Studio traffic at the Router before retiring the separate release.
 Keep the signing key out of Helm values, logs and traces.
 
+### Fixed Test Studio
+
+Use the dedicated Studio build and the production table above with these
+changes for a separate Test release. Keep the two-hop proxy contract with
+verified Test ALB and Cloudflare CIDRs. The [Fixed Test registry](../registry/fixed-test-site.json)
+pins the only allowed pair and Game service.
+
+- Set `OD_DEPLOYMENT_ENV=test`. Omit `OD_TEST_SITE_HOST`, which belongs to
+  the ordinary Test listener. Neither Studio mode accepts that switch.
+- Set `OD_STUDIO_SITE` to a JSON object with exactly three fields.
+  Use `https://open-design-all-in-one-studio-origin.open-design.powerformer.net`
+  for `origin`, `https://open-design-all-in-one.open-design.powerformer.net`
+  for `publicOrigin` and the exact `OD_PROD_PROXY_CHAIN` string for `proxyChain`.
+- Provide `OD_STUDIO_TEST_SAME_SITE_SIGNING_KEY` from an independent Test
+  Secret shared only with the Test Router. This required string has no default
+  and must encode 32 bytes as 64 lowercase hex characters. Omit
+  `OD_STUDIO_SAME_SITE_SIGNING_KEY`. Production requires the production key
+  and rejects the Test variable. Either mode rejects the other variable even
+  when empty.
+
+After verification, Test Studio denies `/studio/api/internal` and descendants
+with 403 even without API overrides. Set `OD_DESIGN_UPSTREAM_URL` and
+`OD_OPENTV_UPSTREAM_URL` to the corresponding Test services to enable the
+[API routes](#optional-design-and-opentv-api-upstreams). Only configured APIs
+lose the `/studio` prefix. All other accepted Studio paths retain it and go to
+`http://opengame-api.open-design.svc.cluster.local` (Service port 80).
+The gateway sends the Test origin host and Test `X-OD-Public-Origin` on all
+three routes.
+
+### Studio Router contract
+
 Send direct GET probes to `/readyz` (ALB readiness) and `/healthz` (liveness)
 without `X-Forwarded-For`. All business requests including WebSocket upgrades
 require the same v2 HMAC and 60-second clock window as the
@@ -88,7 +120,7 @@ using HMAC-SHA256 and the decoded key. Use `v2`, Unix seconds, a random 16-byte
 lowercase hex nonce, method, public origin, gateway origin, raw path with query
 and visitor IP. Send `v2.<seconds>.<nonce>.<hex mac>` in `X-OD-Studio-Signature`.
 Nonce replay protection is per process, with no shared state across replicas. Send one `X-OD-Studio-Hop: 1`,
-`X-Forwarded-Host: open-design.ai`, `X-Forwarded-Proto: https` and the exact
+`X-Forwarded-Host` matching the selected public host, `X-Forwarded-Proto: https` and the exact
 target in `X-Original-URI`. The socket peer must be the ALB. The last
 `X-Forwarded-For` entry must be the Cloudflare edge appended by that ALB.
 The Router signs the visitor IP from the incoming `CF-Connecting-IP` and sends
@@ -105,7 +137,7 @@ not cover the body or cookies. Router proof authenticates the forwarding
 decision. Game must still validate sessions, permissions and request bodies.
 Do not expose proof headers to browsers or log them.
 
-By default, only `/studio` and its descendants reach
+In production by default, only `/studio` and its descendants reach
 `http://opengame-api.opengame.svc.cluster.local:80`. This includes
 `/studio/auth/`, `/studio/cloud-api/`, `/studio/motion-api/` and
 `/studio/design-api/`. Root APIs and `/studio-assets` are excluded.
@@ -239,7 +271,7 @@ traffic use the existing streaming listener and shutdown deadline.
 
 ## Local verification
 
-Run `pnpm test apps/gateway/src/service-upstreams.test.ts apps/gateway/src/studio-upstreams.test.ts apps/gateway/src/production-site.test.ts apps/gateway/src/production-release.test.ts apps/gateway/src/game-full-site.test.ts apps/gateway/src/test-site.test.ts apps/shell/src/session/ogsd.test.ts apps/shell/src/session/test-site.test.ts`.
+Run `pnpm test apps/gateway/src/studio-test-host.test.ts apps/gateway/src/service-upstreams.test.ts apps/gateway/src/studio-upstreams.test.ts apps/gateway/src/production-site.test.ts apps/gateway/src/production-release.test.ts apps/gateway/src/game-full-site.test.ts apps/gateway/src/test-site.test.ts apps/shell/src/session/ogsd.test.ts apps/shell/src/session/test-site.test.ts`.
 These use local listeners, simulated services and temporary signing keys.
 The matrix covers all eight control combinations. The ordered Test run
 keeps one local OpenGame listener alive across gateway restarts, checks
@@ -255,8 +287,9 @@ Remove it at handback by 2027-01-20. With `OD_DEPLOYMENT_ENV=test`, select exact
 The listener accepts only the selected host for business traffic. Production
 rejects this setting. `open-design-all-in-one.open-design.powerformer.net`
 supports passthrough-only mode (`OD_PROD_MOTION_MOUNT=0`, `OD_PROD_GAME_MOUNT=0`,
-and `OD_ACCOUNT_ROLLOUT` off); enabling mounted Motion or Game switches on that
-host fails startup.
+and `OD_ACCOUNT_ROLLOUT` off), forwards Game traffic to
+`http://opengame-api.open-design.svc.cluster.local`, and fails startup when
+mounted Motion or Game switches are enabled.
 Use the [common Test values and rehearsal settings](shared-game-test.md#common-test-values)
 on a dedicated gateway. Keep the Test service pair, Game partition, storage
 and Motion preview. Set `OD_SHELL_CSP_REPORT_ONLY=1`. Omit the overlay, OGSD,
