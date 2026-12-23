@@ -33,10 +33,38 @@ status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
   --header 'Content-Type: application/json' --output "$response" --write-out '%{http_code}' \
   --data-binary "@$payload" "${ORBIT_PUBLICATION_URL:-https://orbit.powerformer.com/api/automation/v1/publications}")
 if [[ "$status" == 409 ]]; then
-  if reason=$(jq -ers 'select(length == 1) | .[0].code |
-    if . == "auto_deploy_disabled" then "Test auto-deployment is disabled"
-    elif . == "target_busy" then "an active operation holds the Test target lock"
-    else empty end' "$response"); then
+  if reason=$(python3 -I - "$response" <<'PY'
+import json
+import sys
+import uuid
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+def reject_constant(value):
+    raise ValueError
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as response:
+        error = json.load(response, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    if not isinstance(error, dict) or error.keys() != {"code", "message", "traceId"}:
+        sys.exit(1)
+    if not all(isinstance(value, str) and value.strip() for value in error.values()):
+        sys.exit(1)
+    trace = uuid.UUID(error["traceId"])
+    if trace.version != 4 or str(trace) != error["traceId"]:
+        sys.exit(1)
+    print({
+        "auto_deploy_disabled": "Test auto-deployment is disabled",
+        "target_busy": "an active operation holds the Test target lock",
+    }[error["code"]])
+except (ValueError, KeyError, RecursionError):
+    sys.exit(1)
+PY
+  ); then
     printf 'Orbit fixed Test publication skipped (HTTP 409): %s. No deployment receipt.\n' "$reason" |
       tee -a "$GITHUB_STEP_SUMMARY"
     echo "skipped=true" >> "$GITHUB_OUTPUT"

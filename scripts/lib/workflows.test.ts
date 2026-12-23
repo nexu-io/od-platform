@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const WORKFLOWS = ".github/workflows";
 const workflows = readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name));
@@ -88,6 +89,14 @@ it("runs only a lightweight freshness check for a superseded push", () => {
   for (const job of [archive, smoke]) {
     expect(job).toContain("if: needs.publish.outputs.digest != ''");
   }
+});
+
+it("keeps fixed Test environment protections without creating deployments for registration or skipped attempts", () => {
+  const workflow = parse(readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8"));
+  const fixed = workflow.jobs["register-fixed-test"];
+  expect(fixed.environment).toEqual({ name: "orbit-test", deployment: false });
+  expect(fixed.permissions).toEqual({ contents: "read", attestations: "read" });
+  expect(workflow.jobs.register.environment).toBe("orbit-test");
 });
 
 it("gates independent gr-a and fixed Test registration on smoke and required asset archive", () => {

@@ -172,8 +172,12 @@ application and Test. Unlike release-only registration, this contract supports
 an artifact source repository distinct from the GitOps repository. Orbit enforces
 the target auto-deploy setting, artifact repository, approval and active-operation
 lock. Its receipt must identify an unblocked deployment with a generation; the receipt is not a
-health observation. HTTP 409 with Orbit code `auto_deploy_disabled` or `target_busy`
-skips publication and receipt upload. The step summary records the reason.
+health observation. The fixed Test job uses the protected `orbit-test` environment
+with `deployment: false` for both manual registration and automatic publication.
+Neither path creates a GitHub deployment record, even when Orbit queues a request.
+HTTP 409 skips publication and receipt upload only for a single Orbit error with
+exactly a nonempty message, a UUIDv4 traceId and code `auto_deploy_disabled` or
+`target_busy`. Mixed errors and duplicate fields fail. The step summary records the reason.
 Other conflicts and HTTP 503 (including `target_busy`) fail the job.
 Check the actual Orbit deployment and observed digest.
 Manual registration remains release-only, and Prod still requires Test verification
@@ -311,6 +315,8 @@ After an accepted fixed Test publication, the registration step emits a
 `fixed-test-publication-evidence.json` (schema 1). Its fields include the exact
 `sourceSha`, `buildId` (repository, run and attempt), `buildUrl`, artifact digest,
 Orbit release and deployment IDs, generation, status and UTC `registeredAt`.
+Match the run ID, attempt, source SHA and digest before using a receipt.
+A skipped attempt has no receipt. Never reuse an earlier attempt's artifact.
 Orbit's release/deployment record remains the durable source after Actions
 artifacts expire. The receipt proves registration, not deployment health. If
 artifact upload fails, inspect the logged receipt and Orbit before rerunning a

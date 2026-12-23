@@ -344,7 +344,9 @@ jobs:
           needs.archive.outputs.archived_digest == needs.publish.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: orbit-test
+    environment:
+      name: orbit-test
+      deployment: false
     permissions:
       contents: read
       attestations: read
