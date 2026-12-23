@@ -1,3 +1,4 @@
+import { readServiceUpstreams } from "./service-upstreams.ts";
 import { sameSiteRouter } from "./studio-passthrough.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
@@ -713,7 +714,9 @@ export function readProductionSite() {
     process.env;
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
-  const test = env.OD_TEST_SITE_HOST !== undefined;
+  const upstreams = readServiceUpstreams(env);
+  const testHost = env.OD_TEST_SITE_HOST;
+  const test = testHost !== undefined;
   const accountRollout = env.OD_ACCOUNT_ROLLOUT === "1";
   if (
     (env.OD_ACCOUNT_ROLLOUT !== undefined && !accountRollout && env.OD_ACCOUNT_ROLLOUT !== "0") ||
@@ -724,7 +727,8 @@ export function readProductionSite() {
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
-      env.OD_TEST_SITE_HOST !== new URL(overlay.origin).host ||
+      (testHost !== new URL(overlay.origin).host &&
+        testHost !== "open-design-all-in-one.open-design.powerformer.net") ||
       flags.includes(undefined) ||
       !OD_PROD_PROXY_CHAIN ||
       env.OD_GAME_TEST_OVERLAY === "1" ||
@@ -772,7 +776,8 @@ export function readProductionSite() {
         motionMediaOrigins: media,
       }),
     ...(studio && { studio }),
-    ...(test && { test: true as const }),
+    ...(test && { test: true as const, testOrigin: "https://" + testHost }),
+    ...(upstreams && { upstreams }),
     ...(accountRollout && { accountRollout: true as const }),
     motion,
     game,

@@ -1,18 +1,18 @@
 import {
   siteMount,
+  serviceRoute,
   passthroughOnly,
   productionRoute,
   type ProductionSite,
 } from "./production-route.ts";
 import {
-  Agent as HttpAgent,
-  request as httpRequest,
   ServerResponse,
   maxHeaderSize,
   type IncomingMessage,
   type OutgoingHttpHeaders,
 } from "node:http";
-import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { upstreamTransport } from "./service-upstreams.ts";
+import { restrictCaching } from "./studio-passthrough.ts";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { proxyRanges, type readGameFullSite } from "./env.ts";
@@ -345,6 +345,7 @@ function tunnel(
   isolate: boolean,
   requestId: string,
   studio: ProductionSite["studio"],
+  api: boolean,
 ) {
   peer.on("error", () => client.destroy());
   if (client.destroyed || !client.writable) {
@@ -354,7 +355,8 @@ function tunnel(
   client.once("close", () => peer.destroy());
   peer.once("close", () => client.destroy());
   const headers = endToEnd(reply, isolate);
-  studio?.responseHeaders(reply, headers);
+  if (api) restrictCaching(headers);
+  else studio?.responseHeaders(reply, headers);
   headers["x-od-request-id"] = requestId;
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
@@ -371,16 +373,18 @@ function pipeGameResponse(
   isolate: boolean,
   passthrough: boolean,
   studio: ProductionSite["studio"],
+  api: boolean,
 ) {
   const status = incoming.statusCode ?? 502;
   const headers = endToEnd(incoming, isolate);
-  studio?.responseHeaders(incoming, headers, response.req);
+  if (api) restrictCaching(headers);
+  else studio?.responseHeaders(incoming, headers, response.req);
   if (
     passthrough &&
     /^text\/event-stream(?:\s*;|$)/iu.test(incoming.headers["content-type"] ?? "")
   ) {
     headers["x-accel-buffering"] = "no";
-    const control = studio ? "no-store" : incoming.headers["cache-control"];
+    const control = studio || api ? "no-store" : incoming.headers["cache-control"];
     if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
       headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
   }
@@ -411,7 +415,7 @@ export function overlayProbe(request: IncomingMessage) {
 
 type Routing = Site | { upstream: URL; mount: Site["mount"]; production: ProductionSite };
 export function gameFullSite(config: Routing, draining: () => boolean, metrics?: GatewayMetrics) {
-  const { upstream, mount } = config;
+  const { mount } = config;
   const production = "production" in config ? config.production : undefined;
   const passthrough = !!production && passthroughOnly(production);
   const studio = production?.studio;
@@ -427,11 +431,12 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       : gameFullSiteRoute(request.url ?? "", mount);
   }
   const origin = new URL(studio?.origin ?? mount.exitOrigin);
-  const secure = upstream.protocol === "https:";
-  const send = secure ? httpsRequest : httpRequest;
-  // Retire free sockets before Game's five-second cutoff even without a Keep-Alive hint.
-  const agent = new (secure ? HttpsAgent : HttpAgent)({ keepAlive: true, timeout: 3_000 });
-  const hostname = upstream.hostname.replace(/^\[|\]$/gu, "");
+  const game = upstreamTransport(config.upstream);
+  const upstreams = production?.upstreams;
+  const services = {
+    design: upstreams?.design && upstreamTransport(upstreams.design),
+    opentv: upstreams?.opentv && upstreamTransport(upstreams.opentv),
+  };
   const sockets = new Set<Socket>();
   let forced = false;
   let unknownIpTotal = 0;
@@ -508,21 +513,37 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         return;
       }
     }
-    const navigation = !head && documentNavigation(request, origin, !!studio);
+    const route = upstreams && serviceRoute(request.url ?? "", !!studio);
+    if (route === "forbidden") {
+      response.once("finish", () => log.record(403));
+      response.writeHead(403, { "Cache-Control": "no-store" }).end();
+      return;
+    }
+    const service = route && services[route.product];
+    const { upstream, send, secure, servername, agent } = service ?? game;
+    const product = service && route.product;
+    const streaming = passthrough || !!service;
+    const navigation = !service && !head && documentNavigation(request, origin, !!studio);
+    const headers = gameHeaders(request, origin, !!head, ip, streaming, studio);
+    if (service) {
+      response.setHeader("Cache-Control", "no-store");
+      headers["x-od-request-id"] = log.requestId;
+    }
     const options = {
-      path: request.url,
+      path: service ? route.path : request.url,
       method: request.method,
-      headers: gameHeaders(request, origin, !!head, ip, passthrough, studio),
-      ...(secure && { servername: isIP(hostname) ? "" : hostname }),
+      headers,
+      ...(secure && { servername }),
     };
     let reply: IncomingMessage | null = null;
     let observation = new GameForwardObservation();
-    noteGameForward(response, null, observation);
+    noteGameForward(response, null, observation, product);
     function record() {
       log.record(
         response.headersSent ? response.statusCode : (reply?.statusCode ?? null),
         reply,
         observation,
+        product,
       );
     }
     let closed = false;
@@ -582,7 +603,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         }
         metrics?.gameDocumentRetry(performance.now() - log.started);
         observation = new GameForwardObservation(observation);
-        noteGameForward(response, null, observation);
+        noteGameForward(response, null, observation, product);
         outbound = startAttempt(true);
         outbound.end();
       }
@@ -652,9 +673,9 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       }
       reply = incoming;
       observation.headers();
-      noteGameForward(response, reply, observation);
+      noteGameForward(response, reply, observation, product);
       response.sendDate = false;
-      pipeGameResponse(incoming, response, isolate, passthrough, studio);
+      pipeGameResponse(incoming, response, isolate, streaming, studio, !!service);
     }
     if (head) {
       const disconnect = () => client.destroy();
@@ -672,17 +693,14 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         observation.headers();
         response.detachSocket(client);
         record();
-        tunnel(client, head, peer, incoming, data, isolate, log.requestId, studio);
+        tunnel(client, head, peer, incoming, data, isolate, log.requestId, studio, !!service);
       });
       outbound.end();
     } else if (navigation) {
       request.resume();
       outbound.end();
     } else {
-      if (
-        passthrough &&
-        (request.headers["content-length"] || request.headers["transfer-encoding"])
-      )
+      if (streaming && (request.headers["content-length"] || request.headers["transfer-encoding"]))
         outbound.flushHeaders();
       request.pipe(outbound);
     }
@@ -749,7 +767,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     },
     close() {
       forced = true;
-      agent.destroy();
+      game.agent.destroy();
+      for (const service of Object.values(services)) service?.agent.destroy();
       for (const client of sockets) client.destroy();
     },
   };
