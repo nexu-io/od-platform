@@ -369,6 +369,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check-main-publication.sh
       - name: Publish the archived image to fixed Test
+        id: publication
         if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'
         env:
           ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
@@ -378,7 +379,7 @@ jobs:
           ARCHIVED_DIGEST: ${{ needs.archive.outputs.archived_digest }}
         run: bash scripts/publish-fixed-test-release.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'
+        if: github.event_name == 'push' && steps.freshness.outputs.current == 'true' && steps.publication.outputs.skipped != 'true'
         with:
           name: fixed-test-publication-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixed-test-publication-evidence.json

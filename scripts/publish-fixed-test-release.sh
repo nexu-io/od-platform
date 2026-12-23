@@ -33,8 +33,15 @@ status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
   --header 'Content-Type: application/json' --output "$response" --write-out '%{http_code}' \
   --data-binary "@$payload" "${ORBIT_PUBLICATION_URL:-https://orbit.powerformer.com/api/automation/v1/publications}")
 if [[ "$status" == 409 ]]; then
-  echo "Orbit fixed Test publication returned HTTP 409. Check that Test autoDeploy is on_release and no active operation holds the target lock." >&2
-  exit 1
+  if reason=$(jq -ers 'select(length == 1) | .[0].code |
+    if . == "auto_deploy_disabled" then "Test auto-deployment is disabled"
+    elif . == "target_busy" then "an active operation holds the Test target lock"
+    else empty end' "$response"); then
+    printf 'Orbit fixed Test publication skipped (HTTP 409): %s. No deployment receipt.\n' "$reason" |
+      tee -a "$GITHUB_STEP_SUMMARY"
+    echo "skipped=true" >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
 fi
 [[ "$status" == 2?? ]] || { echo "Orbit fixed Test publication returned HTTP $status" >&2; exit 1; }
 

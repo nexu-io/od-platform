@@ -172,7 +172,10 @@ application and Test. Unlike release-only registration, this contract supports
 an artifact source repository distinct from the GitOps repository. Orbit enforces
 the target auto-deploy setting, artifact repository, approval and active-operation
 lock. Its receipt must identify an unblocked deployment with a generation; the receipt is not a
-health observation. Check the actual Orbit deployment and observed digest.
+health observation. HTTP 409 with Orbit code `auto_deploy_disabled` or `target_busy`
+skips publication and receipt upload. The step summary records the reason.
+Other conflicts and HTTP 503 (including `target_busy`) fail the job.
+Check the actual Orbit deployment and observed digest.
 Manual registration remains release-only, and Prod still requires Test verification
 and normal approval. Leaving the variable unset or false keeps main publication off.
 If an application ID is unset, its job is skipped. The fixed idempotency key

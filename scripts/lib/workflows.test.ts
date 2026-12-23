@@ -131,8 +131,9 @@ it("gates independent gr-a and fixed Test registration on smoke and required ass
   expect(auto).toContain(
     "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'",
   );
+  expect(auto).toContain("id: publication");
   expect(artifact).toContain(
-    "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'",
+    "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true' && steps.publication.outputs.skipped != 'true'",
   );
   expect(artifact).toContain(
     "name: fixed-test-publication-${{ github.run_id }}-${{ github.run_attempt }}",
