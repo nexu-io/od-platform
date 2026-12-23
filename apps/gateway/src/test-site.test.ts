@@ -129,6 +129,35 @@ function options(shellDir: string, fingerprint: string): GatewayOptions {
   };
 }
 
+it("pins the separate Fixed Test host to passthrough-only mode in Test", async () => {
+  const fixed = "open-design-all-in-one.open-design.powerformer.net";
+  vi.stubEnv("OD_TEST_SITE_HOST", fixed);
+  using dir = tempDirectory("fixed-test-site-");
+  using service = await siteUpstream((req, res) => res.end(req.headers.host));
+  vi.stubEnv("OD_DESIGN_UPSTREAM_URL", service.address.origin);
+  using gateway = await productionFixture(
+    { forward: true, motion: false, game: false },
+    options(dir.path, await documentHost(dir.path)),
+  );
+  expect((await gateway.read("/api/design", { host: fixed })).body).toBe(fixed);
+  for (const other of [host, new URL(productionOrigin).host])
+    expect((await gateway.read("/api/design", { host: other })).status).toBe(400);
+  vi.stubEnv("OD_PROD_FULL_SITE", "0");
+  expect(readProductionSite()).toMatchObject({ forward: false, motion: false, game: false });
+  vi.stubEnv("OD_PROD_FULL_SITE", "1");
+  for (const [key, value] of [
+    ["OD_PROD_MOTION_MOUNT", "1"],
+    ["OD_PROD_GAME_MOUNT", "1"],
+    ["OD_ACCOUNT_ROLLOUT", "1"],
+  ] as const) {
+    vi.stubEnv(key, value);
+    expect(readProductionSite).toThrow("Invalid Test site settings");
+    vi.stubEnv(key, "0");
+  }
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  expect(readProductionSite).toThrow("Invalid Test site settings");
+});
+
 it("mounts only Game documents and forwards Studio scenes and bookmarks unchanged on shared Test", async () => {
   using dir = tempDirectory("test-site-");
   const input = options(dir.path, await documentHost(dir.path));

@@ -1,3 +1,4 @@
+import { readServiceUpstreams } from "./service-upstreams.ts";
 import { sameSiteRouter } from "./studio-passthrough.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
@@ -705,6 +706,10 @@ declare const OD_STUDIO_ONLY: boolean;
 export const studioGateway =
   typeof OD_STUDIO_ONLY === "undefined" ? process.env.OD_STUDIO_GATEWAY === "1" : OD_STUDIO_ONLY;
 
+export function hasConfiguredServiceUpstreams() {
+  return Boolean(readServiceUpstreams(process.env));
+}
+
 export function readProductionSite() {
   if ((process.env.OD_STUDIO_SAME_SITE_ENABLED ?? "0") !== (studioGateway ? "1" : "0"))
     throw new Error("Invalid OD_STUDIO_SAME_SITE_ENABLED for gateway build");
@@ -713,7 +718,9 @@ export function readProductionSite() {
     process.env;
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
-  const test = env.OD_TEST_SITE_HOST !== undefined;
+  const upstreams = readServiceUpstreams(env);
+  const testHost = env.OD_TEST_SITE_HOST;
+  const test = testHost !== undefined;
   const accountRollout = env.OD_ACCOUNT_ROLLOUT === "1";
   if (
     (env.OD_ACCOUNT_ROLLOUT !== undefined && !accountRollout && env.OD_ACCOUNT_ROLLOUT !== "0") ||
@@ -721,10 +728,13 @@ export function readProductionSite() {
       (flags.every((flag) => flag === undefined) || (!test && env.OD_PROD_APP_DELIVERY !== "1")))
   )
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
+  const fixedTestHost = "open-design-all-in-one.open-design.powerformer.net";
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
-      env.OD_TEST_SITE_HOST !== new URL(overlay.origin).host ||
+      (testHost !== new URL(overlay.origin).host && testHost !== fixedTestHost) ||
+      (testHost === fixedTestHost &&
+        (OD_PROD_MOTION_MOUNT !== "0" || OD_PROD_GAME_MOUNT !== "0" || accountRollout)) ||
       flags.includes(undefined) ||
       !OD_PROD_PROXY_CHAIN ||
       env.OD_GAME_TEST_OVERLAY === "1" ||
@@ -772,7 +782,8 @@ export function readProductionSite() {
         motionMediaOrigins: media,
       }),
     ...(studio && { studio }),
-    ...(test && { test: true as const }),
+    ...(test && { test: true as const, testOrigin: "https://" + testHost }),
+    ...(upstreams && { upstreams }),
     ...(accountRollout && { accountRollout: true as const }),
     motion,
     game,

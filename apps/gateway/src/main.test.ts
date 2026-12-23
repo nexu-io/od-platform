@@ -612,6 +612,32 @@ it.each([
   }
 });
 
+it("warns at startup when Design or OpenTV upstreams are set without OD_PROD_FULL_SITE=1", async () => {
+  const port = await freePort();
+  const dir = await mkdtemp(join(tmpdir(), "od-upstream-warn-"));
+  const child = spawn(process.execPath, [main], {
+    env: {
+      PORT: String(port),
+      OD_SHELL_DIR: dir,
+      OD_DESIGN_UPSTREAM_URL: "http://opendesign-api.open-design.svc.cluster.local:4173",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  const exited = once(child, "exit");
+  try {
+    await once(child.stdout, "data", { signal: AbortSignal.timeout(3_000) });
+    expect(stderr).toContain("Design/OpenTV API upstreams require OD_PROD_FULL_SITE=1");
+  } finally {
+    child.kill("SIGKILL");
+    await exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 it("refuses to enable the DynamoDB pointer reader in production before listening", async () => {
   const run = await startGateway({
     OD_POINTER_DDB_ENABLED: "1",
