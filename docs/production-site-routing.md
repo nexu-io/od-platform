@@ -44,6 +44,12 @@ On the dedicated Studio gateway these rules apply under `/studio` only after
 Router and visitor verification. Strip `/studio` only for a configured API.
 Both gateways stream the original query and body, preserve browser and CORS
 headers under the existing cookie policy, and force `Cache-Control: no-store`.
+Neither gateway rewrites `Location` or `Set-Cookie` headers for these upstreams:
+Design and OpenTV APIs do not issue session cookies or in-site relative
+redirects; if an endpoint returns an API-relative `Location` (such as an async
+job status URL) under `/studio`, the service itself applies the `/studio`
+prefix from `X-OD-Public-Origin`. Setting either origin without
+`OD_PROD_FULL_SITE=1` has no routing effect and logs a startup warning.
 Unconfigured APIs and `/opentv-app` stay with OpenGame, retaining any Studio
 prefix. Remove both settings to restore the original routing.
 
@@ -247,7 +253,10 @@ Platform owns the temporary `OD_TEST_SITE_HOST` string. It defaults to absent.
 Remove it at handback by 2027-01-20. With `OD_DEPLOYMENT_ENV=test`, select exactly one host,
 `apps.open-design.powerformer.net` or `open-design-all-in-one.open-design.powerformer.net`.
 The listener accepts only the selected host for business traffic. Production
-rejects this setting.
+rejects this setting. `open-design-all-in-one.open-design.powerformer.net`
+supports passthrough-only mode (`OD_PROD_MOTION_MOUNT=0`, `OD_PROD_GAME_MOUNT=0`,
+and `OD_ACCOUNT_ROLLOUT` off); enabling mounted Motion or Game switches on that
+host fails startup.
 Use the [common Test values and rehearsal settings](shared-game-test.md#common-test-values)
 on a dedicated gateway. Keep the Test service pair, Game partition, storage
 and Motion preview. Set `OD_SHELL_CSP_REPORT_ONLY=1`. Omit the overlay, OGSD,

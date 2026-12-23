@@ -706,6 +706,10 @@ declare const OD_STUDIO_ONLY: boolean;
 export const studioGateway =
   typeof OD_STUDIO_ONLY === "undefined" ? process.env.OD_STUDIO_GATEWAY === "1" : OD_STUDIO_ONLY;
 
+export function hasConfiguredServiceUpstreams() {
+  return Boolean(readServiceUpstreams(process.env));
+}
+
 export function readProductionSite() {
   if ((process.env.OD_STUDIO_SAME_SITE_ENABLED ?? "0") !== (studioGateway ? "1" : "0"))
     throw new Error("Invalid OD_STUDIO_SAME_SITE_ENABLED for gateway build");
@@ -724,11 +728,13 @@ export function readProductionSite() {
       (flags.every((flag) => flag === undefined) || (!test && env.OD_PROD_APP_DELIVERY !== "1")))
   )
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
+  const fixedTestHost = "open-design-all-in-one.open-design.powerformer.net";
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
-      (testHost !== new URL(overlay.origin).host &&
-        testHost !== "open-design-all-in-one.open-design.powerformer.net") ||
+      (testHost !== new URL(overlay.origin).host && testHost !== fixedTestHost) ||
+      (testHost === fixedTestHost &&
+        (OD_PROD_MOTION_MOUNT !== "0" || OD_PROD_GAME_MOUNT !== "0" || accountRollout)) ||
       flags.includes(undefined) ||
       !OD_PROD_PROXY_CHAIN ||
       env.OD_GAME_TEST_OVERLAY === "1" ||
