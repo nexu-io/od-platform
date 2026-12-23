@@ -287,8 +287,9 @@ Remove it at handback by 2027-01-20. With `OD_DEPLOYMENT_ENV=test`, select exact
 The listener accepts only the selected host for business traffic. Production
 rejects this setting. `open-design-all-in-one.open-design.powerformer.net`
 supports passthrough-only mode (`OD_PROD_MOTION_MOUNT=0`, `OD_PROD_GAME_MOUNT=0`,
-and `OD_ACCOUNT_ROLLOUT` off); enabling mounted Motion or Game switches on that
-host fails startup.
+and `OD_ACCOUNT_ROLLOUT` off), forwards Game traffic to
+`http://opengame-api.open-design.svc.cluster.local`, and fails startup when
+mounted Motion or Game switches are enabled.
 Use the [common Test values and rehearsal settings](shared-game-test.md#common-test-values)
 on a dedicated gateway. Keep the Test service pair, Game partition, storage
 and Motion preview. Set `OD_SHELL_CSP_REPORT_ONLY=1`. Omit the overlay, OGSD,

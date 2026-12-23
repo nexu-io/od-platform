@@ -162,7 +162,7 @@
         "apps/gateway/src/pointers/refresh.ts": "85901c57dcee171aba301b46d6e11dbebf4dd05ba9eb198728c9197622441d52",
         "apps/gateway/src/pr-preview.ts": "97a03897105587378b55186ec121d6899e953fcd86d4846ea7e7176f3ff96e32",
         "apps/gateway/src/production-release.ts": "70b15dc24c24b31810732aafa5855a0752124df9f95267a4427cc1cbdd10206d",
-        "apps/gateway/src/production-route.ts": "9605e79c14cdfdc0e86d2b52e5340da5a233ac6923565f16fa37f01810ed2539",
+        "apps/gateway/src/production-route.ts": "5c5376a19001d1ab5ac4b54613bd2a20c013228641f7209e3c92f5fe84498592",
         "apps/gateway/src/proxy-response.ts": "c1b1f1ecbf7276c71c09529f481fe778fdac9531cd83d40220dcf001c8e4ca94",
         "apps/gateway/src/registry.ts": "428754e8aac074569ce60593b9b14221f0f650442c1267bd335efb5f6b88d734",
         "apps/gateway/src/release.ts": "c1a515f54eeb2746ba3fa5a3ae41917acaca51c28c1ee92098cec269c1d4adb1",

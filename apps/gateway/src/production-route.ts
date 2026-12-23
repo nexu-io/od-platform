@@ -1,3 +1,4 @@
+import fixedTestSite from "../../../registry/fixed-test-site.json" with { type: "json" };
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
@@ -34,12 +35,20 @@ export function siteMount(site: ProductionSite) {
       exitOrigin: site.studio.origin,
       gameService: site.studio.gameService,
     };
-  return site.test
-    ? { ...testMount, exitOrigin: site.testOrigin ?? overlay.origin }
-    : {
-        ...productionMount,
-        ...(site.motionMediaOrigins && { motionMediaOrigins: site.motionMediaOrigins }),
-      };
+  if (site.test) {
+    const exitOrigin = site.testOrigin ?? overlay.origin;
+    return {
+      ...testMount,
+      exitOrigin,
+      ...(exitOrigin === "https://" + fixedTestSite.host && {
+        gameService: fixedTestSite.gameService,
+      }),
+    };
+  }
+  return {
+    ...productionMount,
+    ...(site.motionMediaOrigins && { motionMediaOrigins: site.motionMediaOrigins }),
+  };
 }
 
 function owner(path: string, site: ProductionSite, forwarded: boolean) {
