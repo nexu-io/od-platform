@@ -25,6 +25,7 @@ import {
   readGameCloudflare,
   readGameSigning,
   readGameFullSite,
+  hasConfiguredServiceUpstreams,
   readProductionSite,
   readMotionMount,
   readMotionEditorPreload,
@@ -98,6 +99,8 @@ try {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
+if (!productionSite?.forward && hasConfiguredServiceUpstreams())
+  console.warn("od-platform gateway: Design/OpenTV API upstreams require OD_PROD_FULL_SITE=1");
 
 // A bad registry stops the gateway here, with every problem listed.
 const registry = parseRegistry(await readFile(registryPath, "utf8"));

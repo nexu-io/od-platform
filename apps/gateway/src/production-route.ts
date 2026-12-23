@@ -23,14 +23,13 @@ const productionMount = {
 
 const testMount = {
   ...productionMount,
-  exitOrigin: overlay.origin,
   gameService: overlay.service,
   motionMediaOrigins: [overlay.motionStorage],
 };
 
 export function siteMount(site: ProductionSite) {
   return site.test
-    ? testMount
+    ? { ...testMount, exitOrigin: site.testOrigin ?? overlay.origin }
     : {
         ...productionMount,
         ...(site.motionMediaOrigins && { motionMediaOrigins: site.motionMediaOrigins }),
@@ -97,4 +96,21 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
   )
     return "upstream";
   return route;
+}
+
+export function serviceRoute(target: string, studio: boolean) {
+  const prefix = studio ? "/studio" : "";
+  const path = target.slice(prefix.length);
+  const match = /^\/api\/(design|opentv|internal)(?:[/?]|$)/u.exec(path);
+  if (match?.[1] === "internal") return "forbidden";
+  const base = prefix + "/api/internal";
+  const checked = checkedRoute(
+    target,
+    [base],
+    (raw) => (raw === base || raw.startsWith(base + "/") ? "forbidden" : "upstream"),
+    false,
+  );
+  if (checked !== "upstream") return "forbidden";
+  if (match?.[1] === "design" || match?.[1] === "opentv")
+    return { product: match[1], path } as const;
 }

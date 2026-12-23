@@ -90,17 +90,21 @@ function responseHeaders(
   headers: OutgoingHttpHeaders,
   request?: IncomingMessage,
 ) {
-  delete headers["cdn-cache-control"];
-  delete headers["cloudflare-cdn-cache-control"];
-  delete headers["surrogate-control"];
-  delete headers["access-control-max-age"];
-  if (
+  const immutable = !!(
     request &&
     headers["cache-control"] &&
     (headers["content-type"] || reply.statusCode === 304) &&
     immutableAsset(request, reply)
-  )
-    headers["cdn-cache-control"] = "no-store";
+  );
+  restrictCaching(headers, immutable);
+}
+
+export function restrictCaching(headers: OutgoingHttpHeaders, immutable = false) {
+  delete headers["cdn-cache-control"];
+  delete headers["cloudflare-cdn-cache-control"];
+  delete headers["surrogate-control"];
+  delete headers["access-control-max-age"];
+  if (immutable) headers["cdn-cache-control"] = "no-store";
   else headers["cache-control"] = "no-store";
 }
 

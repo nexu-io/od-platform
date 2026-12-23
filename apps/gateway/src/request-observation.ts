@@ -175,12 +175,13 @@ export function beginSiteRequest(
       status: number | null,
       reply?: IncomingMessage | null,
       observation?: GameForwardObservation,
+      product?: "design" | "opentv",
     ) {
       if (facts || (!detailed && !observation)) return;
       const fields = observation?.fields(detailed);
       const line = JSON.stringify({
         event: "game_forward",
-        backend: observation ? GAME_PRODUCT : "gateway",
+        backend: observation ? (product ?? GAME_PRODUCT) : "gateway",
         ...(detailed && { request_id: requestId, ...ids, edge_ids_verified: false, status }),
         ...(detailed &&
           request &&
@@ -209,13 +210,18 @@ export function noteGameForward(
   response: ServerResponse,
   upstream: IncomingMessage | null,
   observation: GameForwardObservation,
+  product?: "design" | "opentv",
 ) {
   const facts = pending.get(response);
   if (!facts) return;
   facts.gameForward = observation;
-  facts.backend = proxyBackend(GAME_PRODUCT);
-  facts.surface = GAME_PRODUCT;
-  facts.intent.product = GAME_PRODUCT;
+  facts.backend = product ?? GAME_PRODUCT;
+  facts.surface = product ?? GAME_PRODUCT;
+  facts.intent.product = product ?? GAME_PRODUCT;
+  if (product) {
+    facts.intent.route_namespace = "product_api";
+    facts.route = matchedRoute("/api/:product/*");
+  }
   facts.stream = eventStream.test(upstream?.headers["content-type"] ?? "");
   facts.upstreamStatus = upstream?.statusCode ?? null;
   facts.upstreamFailed = !upstream;
