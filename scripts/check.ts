@@ -14,7 +14,7 @@ const groups = {
   test: ["test"],
   types: ["typecheck", "size:first-load", "campaigns:check", "api:check"],
   scaffold: ["app-scaffold:pack"],
-  packages: ["contract:pack", "dev-runtime:pack", "license:check"],
+  packages: ["contract:pack", "desktop-host:pack", "dev-runtime:pack", "license:check"],
   knip: ["knip"],
 };
 const windows = process.platform === "win32";
