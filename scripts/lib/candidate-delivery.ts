@@ -48,7 +48,14 @@ export function candidateDeliveries(
   const registry = tree as FeatureTree;
   const used = new Set<string>();
   for (const { nodeId, deliveryId } of deliveries) {
-    if (used.has(deliveryId) || !registry.nodes.some((node) => node.nodeId === nodeId))
+    const producer = names.find((name) => nodeId === `shared.${name.split("/")[1]}`);
+    const registered = registry.nodes.some((node) => node.nodeId === nodeId);
+    if (
+      producer &&
+      (registered || isDeepStrictEqual(previous.producers[producer], current.producers[producer]))
+    )
+      throw new Error("Ambiguous or unchanged shared producer");
+    if (used.has(deliveryId) || (!producer && !registered))
       throw new Error("Duplicate deliveryId or unregistered feature node");
     used.add(deliveryId);
   }

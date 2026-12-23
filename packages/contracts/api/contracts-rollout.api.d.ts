@@ -18,7 +18,8 @@ export declare const rolloutVectors: {
     reason: Decision["reason"];
   }[];
 };
-export type Unit = "operation" | "workspace";
+export declare const units: readonly ["operation", "workspace"];
+export type Unit = (typeof units)[number];
 export type Ids = {
   group: string | null | undefined;
   list: string | null | undefined;
@@ -66,8 +67,8 @@ export type Policy =
       unit: "operation";
     }
   | {
-      unit: "workspace";
-      isWorkspaceId: (id: string) => boolean;
+      unit: Exclude<Unit, "operation">;
+      isListId: (id: string) => boolean;
     };
 export declare function parseSettings(input: unknown, flowId: string, policy: Policy): Parsed;
 export declare function decide(

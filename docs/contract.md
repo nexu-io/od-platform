@@ -775,10 +775,9 @@ physical key, the copied value and removal.
   under the `alpha` dist-tag. Each API change needs a new prerelease; never reuse a published
   version to identify different package contents. Verify exact shared-package peer ranges
   with the old and new hosts before activating a product on the new version.
-- **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
-  entry point (`@opendesignai/contracts`, `@opendesignai/contracts/testing`,
-  `@opendesignai/shell-sdk`, `@opendesignai/shell-sdk/react`), formatted, one file per entry and
-  split by source module where an entry would pass the 800-line budget. `scripts/check-api.ts` runs in `pnpm check` and CI:
+- **API guard:** Each entry in `scripts/lib/shared-api-config.ts` has a formatted snapshot in
+  `packages/*/api/*.api.d.ts`, split by source module above 800 lines. See [flow rollout](rollout.md)
+  for the server entry. `scripts/check-api.ts` runs in `pnpm check` and CI:
   1. The build must match the committed snapshots, so every API change shows up in review.
      After an intended addition run `pnpm api:update` and commit the snapshots.
   2. The build is compared with the snapshots on the base commit: in CI the pull request's base

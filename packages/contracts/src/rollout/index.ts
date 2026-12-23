@@ -1,4 +1,5 @@
-export type Unit = "operation" | "workspace";
+export const units = ["operation", "workspace"] as const;
+export type Unit = (typeof units)[number];
 export type Ids = { group: string | null | undefined; list: string | null | undefined };
 export type Rule = {
   rolloutId: string;
@@ -26,7 +27,7 @@ export type Reason =
 export type Decision = { variant: "new" | "old"; reason: Reason; revision: string | null };
 export type Policy =
   | { unit: "operation" }
-  | { unit: "workspace"; isWorkspaceId: (id: string) => boolean };
+  | { unit: Exclude<Unit, "operation">; isListId: (id: string) => boolean };
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -43,7 +44,7 @@ function list(value: unknown, policy: Policy): string[] | null {
   const result: string[] = [];
   for (const id of value) {
     if (typeof id !== "string" || !id.trim()) return null;
-    if (policy.unit === "operation" ? !/^[a-f0-9]{32}$/.test(id) : !policy.isWorkspaceId(id))
+    if (policy.unit === "operation" ? !/^[a-f0-9]{32}$/.test(id) : !policy.isListId(id))
       return null;
     result.push(id);
   }
@@ -71,6 +72,7 @@ export function parseSettings(input: unknown, flowId: string, policy: Policy): P
     return { state: "invalid", revision: null };
   }
   const { revision, rules } = input;
+  if (!units.includes(policy.unit)) return { state: "invalid", revision };
   if (!Object.hasOwn(rules, flowId)) return { state: "missing", revision };
   const raw = rules[flowId];
   const invalid: Parsed = { state: "invalid", revision };
@@ -117,6 +119,7 @@ export async function decide(
   });
   if (rule.state !== "valid")
     return result("old", rule.state === "missing" ? "rule_missing" : "rule_invalid");
+  if (!units.includes(unit)) return result("old", "rule_invalid");
   const r = rule.value;
   if (r.stopped) return result("old", "stopped");
   if (!Number.isFinite(now)) return result("old", "rule_invalid");

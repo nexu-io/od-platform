@@ -144,8 +144,11 @@ circular commit hash, including when a previous graph is restored.
 The source command verifies both Git source indexes (commit and first parent)
 and refuses inherited mappings for unrelated commits. Use reviewed squash or merge
 commits for this pilot; a multi-commit rebase with only earlier changes is not qualified.
-Each node must exist in
-the validated tree with its card reference; a delivery ID cannot bind multiple nodes.
+Feature deliveries require a node with a card reference in the validated tree.
+Shared package deliveries use `shared.contracts` or `shared.shell-sdk` as the receipt
+node ID. The corresponding producer must have changed between the two indexes.
+A collision with a live feature node fails validation. A delivery ID binds only one node.
+The [rollout library](rollout.md) uses `shared.contracts` independently of feature flags.
 Missing bindings block candidate evidence rather than inventing IDs from mutable PR text.
 
 The Contract candidate workflow runs only after successful main push CI and a shared
