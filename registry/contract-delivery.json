@@ -1,10 +1,14 @@
 {
-  "previousSourceIndexSha256": "0d2962134c6c6c76b49f91220219557e2b019398bad5df8e8d9da04ab2d8d98b",
-  "sourceIndexSha256": "c35d3e2aeddc4134d92474442b03a13cd0123f7c931c1706a1439fa1a49f5b04",
+  "previousSourceIndexSha256": "91b9377321d4ecd8a0a9bf12d92e0565abda4e7a62f0cb1fd11a530e1d015442",
+  "sourceIndexSha256": "9f1595d84c9e71eb7ca701a289a9618e6902541ac175a1db157a6d87d9c97d57",
   "deliveries": [
     {
       "nodeId": "shared.contracts",
-      "deliveryId": "contracts-rollout-v1"
+      "deliveryId": "contracts-0.1.0-alpha.6"
+    },
+    {
+      "nodeId": "shared.shell-sdk",
+      "deliveryId": "shell-sdk-0.1.0-alpha.6"
     }
   ]
 }

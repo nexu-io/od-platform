@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@hono/node-server": "catalog:",
-    "@opendesignai/contracts": "0.1.0-alpha.5",
+    "@opendesignai/contracts": "0.1.0-alpha.6",
     "ajv": "catalog:",
     "happy-dom": "catalog:",
     "hono": "catalog:",

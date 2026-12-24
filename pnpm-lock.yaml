@@ -553,7 +553,7 @@ importers:
         specifier: 'catalog:'
         version: 2.1.11(hono@4.13.23)
       '@opendesignai/contracts':
-        specifier: 0.1.0-alpha.5
+        specifier: 0.1.0-alpha.6
         version: link:../contracts
       ajv:
         specifier: 'catalog:'
