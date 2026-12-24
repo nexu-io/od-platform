@@ -31,6 +31,7 @@ describe("shared package API configuration", () => {
     expect(sharedApiConfig(root).flatMap((pkg) => pkg.entries.map((entry) => entry.stem))).toEqual([
       "index",
       "testing",
+      "rollout",
       "index",
       "react",
     ]);
@@ -90,6 +91,8 @@ describe("shared package API configuration", () => {
       "dist/index.d.ts",
       "dist/testing.js",
       "dist/testing.d.ts",
+      "dist/rollout.js",
+      "dist/rollout.d.ts",
       "dist/runtime.js",
       "dist/runtime.d.ts",
       "schema/product-manifest.v1.json",
@@ -147,6 +150,7 @@ describe("shared package API configuration", () => {
     const [contracts, sdk] = sharedApiConfig(root);
     expect(sharedSnapshotFiles(contracts!)).toEqual([
       "contracts-capabilities.api.d.ts",
+      "contracts-rollout.api.d.ts",
       "contracts-testing.api.d.ts",
       "contracts.api.d.ts",
     ]);
@@ -176,7 +180,7 @@ describe("shared package API configuration", () => {
         ...contracts!,
         entries: contracts!.entries.filter((entry) => entry.subpath !== "."),
       }),
-    ).toEqual(["contracts-testing.api.d.ts"]);
+    ).toEqual(["contracts-rollout.api.d.ts", "contracts-testing.api.d.ts"]);
   });
   it("rejects missing or redirected existing exports", () => {
     using temporary = tempDirectory("od-api-config-");

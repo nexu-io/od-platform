@@ -53,13 +53,13 @@ const reads = new Map<string, string[]>([
   ["gateway-release.yml/register", ["attestations"]],
   ["gateway-release.yml/register-fixed-test", ["attestations"]],
 ]);
-const environments = new Map([
+const environments = new Map<string, string | { name: "orbit-test"; deployment: false }>([
   ["release.yml/publish", "npm"],
   ["site-merge-gateway.yml/register", "orbit-test"],
   ["register-production-host.yml/register", "orbit-test"],
   ["release-dev-runtime.yml/publish", "npm"],
   ["gateway-release.yml/register", "orbit-test"],
-  ["gateway-release.yml/register-fixed-test", "orbit-test"],
+  ["gateway-release.yml/register-fixed-test", { name: "orbit-test", deployment: false }],
   ["publish-gateway-image.yml/register-bootstrap", "orbit-test"],
   ["publish-staging-release.yml/publish", "od-staging-publish"],
   ["publish-design-test-artifacts.yml/publish", "orbit-test-design"],
@@ -275,7 +275,7 @@ function checkJob(id: string, job: Mapping, events: string[], workflows: Map<str
   const grants = Object.hasOwn(job, "permissions") ? job.permissions : {};
   if (!permissions(grants, id)) return "unexpected job permission";
   if (typeof job.secrets === "string") return "inherited secrets";
-  if (job.environment !== environments.get(id)) return "unexpected environment";
+  if (!isDeepStrictEqual(job.environment, environments.get(id))) return "unexpected environment";
   if (events.includes("workflow_run") && id !== "contract-candidate.yml/candidate")
     return "unreviewed follow-up job";
   if (!privilegedInputs(id, job)) return "unreviewed credentials";

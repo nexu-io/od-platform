@@ -31,6 +31,7 @@ it("publishes only the exact archived digest to the Test target and records the 
   const origin = `http://127.0.0.1:${address.port}`;
   const endpoint = new URL(`${origin}/api/automation/v1/publications`);
   const summary = join(dir.path, "summary.md");
+  const output = join(dir.path, "output");
   const evidence = join(dir.path, "fixed-test-publication-evidence.json");
   const env = {
     PATH: `${join(import.meta.dirname, "fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
@@ -51,6 +52,7 @@ it("publishes only the exact archived digest to the Test target and records the 
     GITHUB_RUN_ID: "42",
     GITHUB_RUN_ATTEMPT: "2",
     GITHUB_STEP_SUMMARY: summary,
+    GITHUB_OUTPUT: output,
   };
 
   writeFileSync(evidence, "{}");
@@ -115,15 +117,42 @@ it("publishes only the exact archived digest to the Test target and records the 
       "Orbit fixed Test did not return an unblocked deployment receipt",
     );
   }
-  reply = { status: 503, body: { message: "target_busy" } };
-  await expect(run("bash", [script], { env, timeout: 4_000 })).rejects.toThrow(
-    "Orbit fixed Test publication returned HTTP 503",
-  );
-  reply = { status: 409, body: { ...accepted, digest, message: "target_busy" } };
-  await expect(run("bash", [script], { env, timeout: 4_000 })).rejects.toThrow(
-    /HTTP 409.*autoDeploy.*on_release/,
-  );
-  expect(requests).toHaveLength(9);
+  const conflict = {
+    code: "target_busy",
+    message: "untrusted response",
+    traceId: "ea94e621-a29d-43c0-aede-b18323c28369",
+  };
+  const raw = JSON.stringify(conflict);
+  const failures = [
+    { status: 503, body: conflict },
+    { status: 403, body: { ...conflict, code: "auto_deploy_disabled" } },
+    { status: 409, body: { ...accepted, digest, message: "target_busy" } },
+    ...[
+      { ...conflict, code: "idempotency_mismatch" },
+      { ...conflict, code: "target_busy\n" },
+      { ...conflict, errors: [{ code: "denied" }] },
+      { ...conflict, code: "auto_deploy_disabled", status: "failed", error: "denied" },
+      { ...conflict, details: { code: "denied" } },
+      { ...conflict, message: " " },
+      { ...conflict, traceId: "invalid" },
+      { code: conflict.code },
+      null,
+      Buffer.from(raw.replace("{", '{"code":"denied",')),
+      Buffer.from(raw.replace("{", '{"message":"other",')),
+      Buffer.from(raw.replace('"untrusted response"', "NaN")),
+      Buffer.from(raw + raw),
+    ].map((body) => ({ status: 409, body })),
+  ];
+  for (const failure of failures) {
+    reply = failure;
+    writeFileSync(evidence, "{}");
+    await expect(run("bash", [script], { env, timeout: 4_000 })).rejects.toThrow(
+      `Orbit fixed Test publication returned HTTP ${failure.status}`,
+    );
+    expect(existsSync(evidence)).toBe(false);
+  }
+  expect(requests).toHaveLength(7 + failures.length);
+  expect(existsSync(output)).toBe(false);
   expect(
     requests.every((received) => JSON.stringify(received) === JSON.stringify(requests[0])),
   ).toBe(true);
@@ -131,10 +160,36 @@ it("publishes only the exact archived digest to the Test target and records the 
   expect(existsSync(summary)).toBe(false);
   expect(existsSync(evidence)).toBe(false);
 
+  for (const [code, reason, attempt] of [
+    ["auto_deploy_disabled", "Test auto-deployment is disabled", "3"],
+    ["target_busy", "an active operation holds the Test target lock", "4"],
+  ] as const) {
+    reply = { status: 409, body: { ...conflict, code } };
+    writeFileSync(evidence, "{}");
+    const before = requests.length;
+    const skipped = await run("bash", [script], {
+      env: { ...env, GITHUB_RUN_ATTEMPT: attempt },
+      timeout: 4_000,
+    });
+    expect(requests).toHaveLength(before + 1);
+    expect(requests.at(-1)).toMatchObject({
+      body: { buildId: `nexu-io/od-platform:42.${attempt}` },
+    });
+    expect(skipped.stderr).toBe("");
+    expect(skipped.stdout).toContain(`skipped (HTTP 409): ${reason}`);
+    expect(skipped.stdout).not.toContain("untrusted response");
+    expect(readFileSync(summary, "utf8")).toBe(skipped.stdout);
+    expect(readFileSync(output, "utf8")).toBe("skipped=true\n");
+    expect(existsSync(evidence)).toBe(false);
+    writeFileSync(summary, "");
+    writeFileSync(output, "");
+  }
+
   reply = { status: 202, body: accepted };
   const result = await run("bash", [script], { env, timeout: 4_000 });
-  expect(requests).toHaveLength(10);
-  expect(requests[9]).toEqual(request);
+  expect(requests).toHaveLength(7 + failures.length + 3);
+  expect(requests.at(-1)).toEqual(request);
+  expect(readFileSync(output, "utf8")).toBe("");
   expect(result.stdout).toContain("deployment `dep_fixture`, receipt `queued`, generation `2`");
   const receipt = JSON.parse(readFileSync(evidence, "utf8"));
   expect(receipt).toEqual({

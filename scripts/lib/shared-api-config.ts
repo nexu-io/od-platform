@@ -22,6 +22,7 @@ const packages: readonly PackageConfig[] = [
     entries: [
       { subpath: ".", stem: "index", sources: "src" },
       { subpath: "./testing", stem: "testing", sources: "src/testing" },
+      { subpath: "./rollout", stem: "rollout", sources: "src/rollout", bootstrap: true },
     ],
     schemas: [
       { path: "schema/product-manifest.v1.json" },

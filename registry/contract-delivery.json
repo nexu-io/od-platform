@@ -1,0 +1,10 @@
+{
+  "previousSourceIndexSha256": "0d2962134c6c6c76b49f91220219557e2b019398bad5df8e8d9da04ab2d8d98b",
+  "sourceIndexSha256": "c35d3e2aeddc4134d92474442b03a13cd0123f7c931c1706a1439fa1a49f5b04",
+  "deliveries": [
+    {
+      "nodeId": "shared.contracts",
+      "deliveryId": "contracts-rollout-v1"
+    }
+  ]
+}

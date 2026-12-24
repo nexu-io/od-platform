@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const WORKFLOWS = ".github/workflows";
 const workflows = readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name));
@@ -90,6 +91,14 @@ it("runs only a lightweight freshness check for a superseded push", () => {
   }
 });
 
+it("keeps fixed Test environment protections without creating deployments for registration or skipped attempts", () => {
+  const workflow = parse(readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8"));
+  const fixed = workflow.jobs["register-fixed-test"];
+  expect(fixed.environment).toEqual({ name: "orbit-test", deployment: false });
+  expect(fixed.permissions).toEqual({ contents: "read", attestations: "read" });
+  expect(workflow.jobs.register.environment).toBe("orbit-test");
+});
+
 it("gates independent gr-a and fixed Test registration on smoke and required asset archive", () => {
   const caller = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
   const publish = readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8");
@@ -131,8 +140,9 @@ it("gates independent gr-a and fixed Test registration on smoke and required ass
   expect(auto).toContain(
     "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'",
   );
+  expect(auto).toContain("id: publication");
   expect(artifact).toContain(
-    "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'",
+    "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true' && steps.publication.outputs.skipped != 'true'",
   );
   expect(artifact).toContain(
     "name: fixed-test-publication-${{ github.run_id }}-${{ github.run_attempt }}",
