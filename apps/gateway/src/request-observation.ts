@@ -155,6 +155,10 @@ function siteIds(request?: IncomingMessage, egress?: boolean | null) {
   };
 }
 
+export function rejectionRequestId(response: ServerResponse) {
+  return pending.get(response)?.requestId ?? randomUUID();
+}
+
 export function beginSiteRequest(
   request?: IncomingMessage,
   response?: ServerResponse,

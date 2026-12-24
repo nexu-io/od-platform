@@ -121,6 +121,38 @@ it("authenticates the original target before stripping only the Studio prefix", 
   expect(seen).toHaveLength(4);
 });
 
+it("logs unsigned Design requests before routing and excludes signed internal denials", async () => {
+  using warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const reached = vi.fn<() => void>();
+  using design = await siteUpstream(reached);
+  vi.stubEnv("OD_DESIGN_UPSTREAM_URL", design.address.origin);
+  using site = await gateway();
+  site.upstreamServer.on("request", reached);
+  const target = "/studio/api/design";
+  const unsigned: Record<string, string> = {
+    ...proof(target),
+    cookie: "session=fixture",
+    authorization: "Bearer fixture",
+  };
+  delete unsigned["x-od-studio-signature"];
+  const reply = await site.read(target, unsigned);
+  expect(reply.status).toBe(403);
+  expect(reply.headers["cache-control"]).toBe("no-store");
+  expect(reply.headers["x-od-request-id"]).toEqual(expect.any(String));
+  const internal = "/studio/api/internal";
+  expect((await site.read(internal, proof(internal))).status).toBe(403);
+  expect(reached).not.toHaveBeenCalled();
+  expect(warnings.mock.calls).toEqual([[expect.any(String)]]);
+  expect(JSON.parse(String(warnings.mock.calls[0]?.[0]))).toEqual({
+    event: "site_request_rejected",
+    status: 403,
+    reason: "missing_signature",
+    hop: "client",
+    hop_class: "ipv4",
+    request_id: reply.headers["x-od-request-id"],
+  });
+});
+
 it("rejects bad proofs, untrusted edges and internal requests without contacting any service", async () => {
   const reached = vi.fn<() => void>();
   using extra = await siteUpstream(reached);
