@@ -15,7 +15,12 @@ import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readShutdownSettings, readShellHeaders, readVisitorConsentSettings } from "./env.ts";
+import {
+  readHttpTimeouts,
+  readShutdownSettings,
+  readShellHeaders,
+  readVisitorConsentSettings,
+} from "./env.ts";
 
 const main = fileURLToPath(new URL("main.ts", import.meta.url));
 
@@ -96,15 +101,62 @@ it.each(["0", "100.5", "2147483648"])(
   },
 );
 
+describe("gateway HTTP timeouts", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps the ALB idle deadline first and leaves uploads without a total time limit", () => {
+    vi.stubEnv("OD_HTTP_KEEP_ALIVE_TIMEOUT_MS", undefined);
+    vi.stubEnv("OD_HTTP_HEADERS_TIMEOUT_MS", undefined);
+    vi.stubEnv("OD_HTTP_REQUEST_TIMEOUT_MS", undefined);
+    expect(readHttpTimeouts()).toEqual({
+      keepAliveTimeout: 3_660_000,
+      headersTimeout: 3_670_000,
+      requestTimeout: 0,
+    });
+    vi.stubEnv("OD_HTTP_KEEP_ALIVE_TIMEOUT_MS", "3700000");
+    expect(readHttpTimeouts().headersTimeout).toBe(3_710_000);
+    vi.stubEnv("OD_HTTP_HEADERS_TIMEOUT_MS", "3720000");
+    vi.stubEnv("OD_HTTP_REQUEST_TIMEOUT_MS", "4000000");
+    expect(readHttpTimeouts()).toEqual({
+      keepAliveTimeout: 3_700_000,
+      headersTimeout: 3_720_000,
+      requestTimeout: 4_000_000,
+    });
+  });
+
+  it.each([
+    ["OD_HTTP_KEEP_ALIVE_TIMEOUT_MS", "3600000"],
+    ["OD_HTTP_KEEP_ALIVE_TIMEOUT_MS", "2147483647"],
+    ["OD_HTTP_HEADERS_TIMEOUT_MS", "3660000"],
+    ["OD_HTTP_REQUEST_TIMEOUT_MS", "3669999"],
+    ["OD_HTTP_REQUEST_TIMEOUT_MS", "-1"],
+  ])("rejects unsafe %s=%s before listening", async (name, value) => {
+    const run = await startGateway({ [name]: value });
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain(name);
+  });
+});
+
 describe("gateway shutdown budget", () => {
   afterEach(() => vi.unstubAllEnvs());
   it("preserves immediate close and existing deadlines without a delay", () => {
     vi.stubEnv("OD_SHUTDOWN_DELAY_MS", undefined);
     vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", undefined);
     expect(readShutdownSettings()).toEqual({ delay: 0, timeout: 25_000 });
+    expect(readShutdownSettings(true)).toEqual({ delay: 10_000, timeout: 60_000 });
     vi.stubEnv("OD_SHUTDOWN_DELAY_MS", "0");
     vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", "90000");
     expect(readShutdownSettings()).toEqual({ delay: 0, timeout: 90_000 });
+    expect(readShutdownSettings(true)).toEqual({ delay: 0, timeout: 90_000 });
+  });
+  it("keeps the other original default for each single full-site shutdown override", () => {
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", "5000");
+    vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", undefined);
+    expect(readShutdownSettings(true)).toEqual({ delay: 5_000, timeout: 25_000 });
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", undefined);
+    vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", "45000");
+    expect(readShutdownSettings(true)).toEqual({ delay: 0, timeout: 45_000 });
   });
   it.each(["", "-1", "10.5", " 1000", "1e4", "00", "100000"])("rejects delay %j", (value) => {
     vi.stubEnv("OD_SHUTDOWN_DELAY_MS", value);
@@ -275,6 +327,30 @@ async function withDrainGateway(
     await rm(tmp, { recursive: true, force: true });
   }
 }
+
+it("keeps the same ALB connection past the Node idle boundary and releases it on drain", async () => {
+  await withDrainGateway(async ({ port, child, exited }) => {
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      async function probe() {
+        const request = get(`http://127.0.0.1:${port}/healthz`, { agent });
+        const [response] = (await once(request, "response")) as [IncomingMessage];
+        expect(response.statusCode).toBe(200);
+        await text(response);
+        return request;
+      }
+      const first = await probe();
+      await delay(6_300);
+      const second = await probe();
+      expect(second.reusedSocket).toBe(true);
+      expect(second.socket).toBe(first.socket);
+      child.kill("SIGTERM");
+      await expect(exited).resolves.toEqual([0, null]);
+    } finally {
+      agent.destroy();
+    }
+  });
+}, 12_000);
 
 it("serves new work while unready, then drains existing requests and forces overdue streams closed", async () => {
   const delayMs = 600;

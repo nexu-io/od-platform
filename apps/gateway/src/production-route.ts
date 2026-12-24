@@ -1,3 +1,4 @@
+import { studioTarget } from "./studio-passthrough.ts";
 import { testServices } from "./rehearsal.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
@@ -65,6 +66,16 @@ function owner(path: string, site: ProductionSite, forwarded: boolean) {
 }
 
 export function productionRoute(request: IncomingMessage, site: ProductionSite, upgrade: boolean) {
+  if (site.studioPassthrough) {
+    const raw = request.url ?? "";
+    if (
+      !upgrade &&
+      (raw === "/healthz" || raw === "/readyz") &&
+      !request.headers["x-forwarded-for"]
+    )
+      return "probe";
+    return studioTarget(raw);
+  }
   const bases = [
     "/healthz",
     "/readyz",

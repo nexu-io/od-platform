@@ -1,18 +1,11 @@
-import { isRecord } from "../../../registry/motion-delivery.ts";
-import { productionOrigin } from "../../../registry/production-site.ts";
-import {
-  studioOrigin,
-  studioApps,
-  studioSettings,
-  studioTestOrigin,
-  studioLegacyTestOrigin,
-  studioTestGateway,
-} from "../../../registry/studio.ts";
+import { sameSiteRouter, studioVerifier } from "./studio-passthrough.ts";
+import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
+import { studioLegacyTestOrigin, studioTestGateway } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
+import { readStudioSite } from "./studio-settings.ts";
 import { production } from "../../../registry/production-release.ts";
 import { isDnsHostname, proxyRanges } from "./network-settings.ts";
 import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
-import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import {
   STAGING_ENV,
   STAGING_REGION,
@@ -283,6 +276,29 @@ export function readPort(): number {
   throw new Error(`PORT must be an integer from 1 to 65535, got ${JSON.stringify(value)}`);
 }
 
+export function readHttpTimeouts() {
+  const max = 2_147_483_647;
+  // Both full-site ALBs retire idle connections after 3,600 seconds.
+  const keepAliveTimeout = envInteger(
+    "OD_HTTP_KEEP_ALIVE_TIMEOUT_MS",
+    3_660_000,
+    3_600_001,
+    max - 10_000,
+  );
+  const headersTimeout = envInteger(
+    "OD_HTTP_HEADERS_TIMEOUT_MS",
+    keepAliveTimeout + 10_000,
+    keepAliveTimeout + 1,
+    max,
+  );
+  const requestTimeout = envInteger("OD_HTTP_REQUEST_TIMEOUT_MS", 0, 0, max);
+  if (requestTimeout > 0 && requestTimeout < headersTimeout)
+    throw new Error(
+      "OD_HTTP_REQUEST_TIMEOUT_MS must be zero or at least OD_HTTP_HEADERS_TIMEOUT_MS",
+    );
+  return { keepAliveTimeout, headersTimeout, requestTimeout };
+}
+
 function readShutdownTimeout(): number {
   const value = process.env.OD_SHUTDOWN_TIMEOUT_MS;
   if (value === undefined) return 25_000;
@@ -292,7 +308,13 @@ function readShutdownTimeout(): number {
   );
 }
 
-export function readShutdownSettings() {
+export function readShutdownSettings(fullSite = false) {
+  if (
+    fullSite &&
+    process.env.OD_SHUTDOWN_DELAY_MS === undefined &&
+    process.env.OD_SHUTDOWN_TIMEOUT_MS === undefined
+  )
+    return { delay: 10_000, timeout: 60_000 };
   const timeout = readShutdownTimeout();
   const value = process.env.OD_SHUTDOWN_DELAY_MS ?? "0";
   if (!/^(?:0|[1-9][0-9]{0,4})$/u.test(value))
@@ -350,14 +372,14 @@ export function readArchiveSettings() {
     roleArn,
     webIdentityTokenFile,
     ...(prod && { appArchive: { bucket: production.bucket, roleArn: production.archiveReader } }),
-    concurrencyLimit: archiveInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
-    queueLimit: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
-    queueTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
-    readTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_READ_TIMEOUT_MS", 5_000, 1, 60_000),
+    concurrencyLimit: envInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
+    queueLimit: envInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
+    queueTimeoutMs: envInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
+    readTimeoutMs: envInteger("OD_ASSET_ARCHIVE_READ_TIMEOUT_MS", 5_000, 1, 60_000),
   };
 }
 
-function archiveInteger(name: string, fallback: number, min: number, max: number) {
+function envInteger(name: string, fallback: number, min: number, max: number) {
   const value = process.env[name];
   if (value === undefined) return fallback;
   const number = Number(value);
@@ -654,10 +676,9 @@ export function readGameFullSite(mount: ReturnType<typeof readMotionMount>) {
 }
 
 export function readProductionSite() {
-  const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
-    process.env;
-  const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
+  const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } = env;
+  const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const test = env.OD_TEST_SITE_HOST !== undefined;
   const accountRollout = env.OD_ACCOUNT_ROLLOUT === "1";
   if (
@@ -666,8 +687,10 @@ export function readProductionSite() {
       (flags.every((flag) => flag === undefined) || (!test && env.OD_PROD_APP_DELIVERY !== "1")))
   )
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
-  const studio = readStudioSite(test);
+  const studio = readStudioSite(test, env.OD_STUDIO_SITE, env.OD_TEST_SITE_HOST);
   const sm = studio && test && env.OD_TEST_SITE_HOST === new URL(studioTestGateway).host;
+  const passthrough =
+    sm && OD_PROD_FULL_SITE === "1" && OD_PROD_MOTION_MOUNT === "0" && OD_PROD_GAME_MOUNT === "0";
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
@@ -683,10 +706,14 @@ export function readProductionSite() {
       env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS !== undefined ||
       env.OD_GAME_FULL_SITE_ALB_CIDRS !== undefined ||
       env.OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS !== undefined ||
-      env.OD_APP_ARCHIVE_PREFIX !== TEST_APP_ARCHIVE_PREFIX ||
-      env.OD_POINTER_DDB_ENABLED !== "1" ||
-      env.OD_POINTER_DDB_TABLE !== "refly-test-od-release-pointers" ||
-      env.OD_POINTER_DDB_REGION !== "us-east-1" ||
+      (passthrough
+        ? accountRollout ||
+          env.OD_APP_ARCHIVE_PREFIX !== undefined ||
+          Object.keys(env).some((key) => key.startsWith("OD_POINTER_DDB_"))
+        : env.OD_APP_ARCHIVE_PREFIX !== TEST_APP_ARCHIVE_PREFIX ||
+          env.OD_POINTER_DDB_ENABLED !== "1" ||
+          env.OD_POINTER_DDB_TABLE !== "refly-test-od-release-pointers" ||
+          env.OD_POINTER_DDB_REGION !== "us-east-1") ||
       env.OD_MOTION_STORE !== undefined ||
       env.OD_APP_STORE !== undefined ||
       readGameSigning())
@@ -717,6 +744,15 @@ export function readProductionSite() {
   const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
     ...(studio && { studio }),
+    ...(passthrough && {
+      studioPassthrough: studioVerifier(env.OD_STUDIO_ROUTER_SIGNING_KEY),
+      ...(allowSameSite && {
+        sameSiteRouter: sameSiteRouter(
+          env.OD_STUDIO_SAME_SITE_SIGNING_KEY,
+          env.OD_STUDIO_ROUTER_SIGNING_KEY,
+        ),
+      }),
+    }),
     ...(sm && { testTarget: "sm" as const }),
     ...(!test &&
       motion &&
@@ -732,61 +768,9 @@ export function readProductionSite() {
   };
 }
 
-function readStudioSite(test: boolean, value = process.env.OD_STUDIO_SITE) {
-  if (value === undefined || value === "0") return;
-  const invalid = new Error("Invalid OD_STUDIO_SITE");
-  let config: unknown;
-  try {
-    config = JSON.parse(value);
-  } catch {
-    throw invalid;
-  }
-  if (!isRecord(config)) throw invalid;
-  const { origin, publicOrigin, proxyChain, callbacks = {} } = config;
-  if (
-    typeof publicOrigin !== "string" ||
-    (test ? !studioTestOrigin(publicOrigin) : publicOrigin !== studioOrigin)
-  )
-    throw invalid;
-  if (
-    typeof origin !== "string" ||
-    !/^https:\/\/[a-z0-9.-]+$/u.test(origin) ||
-    URL.parse(origin)?.origin !== origin ||
-    !isDnsHostname(new URL(origin).hostname) ||
-    [productionOrigin, studioOrigin, overlay.origin, studioLegacyTestOrigin, publicOrigin].includes(
-      origin,
-    ) ||
-    (test &&
-      (origin !== studioTestGateway ||
-        publicOrigin === "https://" + process.env.OD_TEST_SITE_HOST)) ||
-    (!test && (origin.endsWith(".powerformer.net") || origin.endsWith(".pages.dev"))) ||
-    typeof proxyChain !== "string" ||
-    !isRecord(callbacks) ||
-    Object.keys(config).some(
-      (key) => !["origin", "publicOrigin", "proxyChain", "callbacks"].includes(key),
-    ) ||
-    Object.keys(callbacks).some((key) => !studioApps.some((app) => app === key))
-  )
-    throw invalid;
-  const chain = proxyChain.split(";");
-  if (chain.length > 8) throw invalid;
-  const redirects = new Map<string, string>();
-  for (const app of studioApps) {
-    const callback = callbacks[app];
-    if (callback === undefined) continue;
-    const prefix = publicOrigin + studioSettings(app, publicOrigin).services.auth + "/callback";
-    if (
-      typeof callback !== "string" ||
-      !callback.startsWith(prefix) ||
-      !/^(?:\/[\w-]+)?$/u.test(callback.slice(prefix.length))
-    )
-      throw invalid;
-    redirects.set(app, callback);
-  }
-  return {
-    publicOrigin,
-    host: new URL(origin).host,
-    trusted: chain.map((ranges) => proxyRanges("OD_STUDIO_SITE", ranges)),
-    redirects,
-  };
-}
+// Only the sm Test build opts into same-site routing with the production remote shell.
+declare const OD_INCLUDE_SAME_SITE: boolean;
+export const allowSameSite =
+  typeof OD_INCLUDE_SAME_SITE === "undefined"
+    ? process.env.OD_PROD_REMOTE_HOST !== "1" || process.env.OD_SM_TEST_GATEWAY === "1"
+    : OD_INCLUDE_SAME_SITE;
