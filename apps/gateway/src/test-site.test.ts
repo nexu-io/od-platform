@@ -1074,6 +1074,11 @@ const challenge = studioGame.services.auth + "/one-tap/challenge";
 const pricing = upgrade + "?targetPath=%2Fpricing&requireAuth=1";
 const vela = "https://vela-api.powerformer.net/api/auth/one-tap/handoff?ticket=fixture";
 
+const smAuthHeaders = (path: string) => ({
+  ...smHeaders(path),
+  cookie: documentHeaders.cookie,
+  authorization: documentHeaders.authorization,
+});
 async function smStudioAuth(root: string) {
   const gateway = new URL(studioTestGateway).host;
   vi.stubEnv("OD_TEST_SITE_HOST", gateway);
@@ -1081,18 +1086,7 @@ async function smStudioAuth(root: string) {
   const { input } = await rehearsalOptions(root, targets.sm);
   const send = vi.fn<(request: Request) => Promise<Response>>(async () => Response.json(verified));
   const fixture = await productionFixture(bothMounts, { ...input, fetch: send });
-  const headers = (path: string) => ({
-    host: gateway,
-    "x-forwarded-host": new URL(studioPreview).host,
-    "x-forwarded-proto": "https",
-    "x-original-uri": path,
-    "sec-fetch-site": "same-origin",
-    accept: "application/json",
-    origin: studioPreview,
-    cookie: documentHeaders.cookie,
-    authorization: documentHeaders.authorization,
-  });
-  return { ...fixture, send, headers };
+  return { ...fixture, send, headers: smAuthHeaders };
 }
 
 it("keeps the sm Motion shell session probe separate from upstream auth routes", async () => {
@@ -1165,29 +1159,36 @@ it("forwards authenticated sm Game handoffs and challenges with only the Game se
   expect(await sent.text()).toBe(challengeBody);
 });
 
-it("forwards a same-origin sm Game challenge before sign-in without a session probe", async () => {
-  using dir = tempDirectory("sm-game-challenge-");
-  using site = await smStudioAuth(dir.path);
-  const read = (extra: Record<string, string>) =>
-    site.read(
-      challenge,
-      { ...site.headers(challenge), cookie: "omm_session=motion", ...extra },
-      "POST",
-    );
-  expect((await read({ origin: "https://unrelated.invalid" })).status).toBe(403);
-  expect((await read({ "sec-fetch-site": "cross-site" })).status).toBe(403);
-  expect(site.send).not.toHaveBeenCalled();
-  const data = { challengeId: "before-sign-in" };
-  site.send.mockResolvedValueOnce(Response.json(data));
-  const response = await read({});
-  expect(response.status).toBe(200);
-  expect(JSON.parse(response.body)).toEqual(data);
-  expect(site.send).toHaveBeenCalledOnce();
-  const sent = site.send.mock.lastCall![0];
-  expect(sent.url).toBe(targets.sm.service + "/auth/one-tap/challenge");
-  expect(sent.headers.has("cookie")).toBe(false);
-  expect(sent.headers.has("authorization")).toBe(false);
-});
+it.each(["/challenge", "", "/cancel", "/finish"])(
+  "forwards only same-origin sm Game One Tap POSTs to one-tap%s",
+  async (suffix) => {
+    using dir = tempDirectory("sm-game-challenge-");
+    using site = await smStudioAuth(dir.path);
+    const path = studioGame.services.auth + "/one-tap" + suffix;
+    const cookie = suffix === "/challenge" ? "" : "om_onetap_ctx_0123456789abcdef=ctx";
+    const headers = {
+      ...site.headers(path),
+      cookie: "omm_session=m; " + cookie,
+      "x-one-tap-challenge": "fixture",
+    };
+    const post = (extra = {}) => site.read(path, { ...headers, ...extra }, "POST");
+    expect((await site.read(path, headers)).status).toBe(404);
+    expect((await post({ origin: "https://unrelated.invalid" })).status).toBe(403);
+    expect((await post({ "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect(site.send).not.toHaveBeenCalled();
+    const data = { challengeId: "before-sign-in" };
+    site.send.mockResolvedValueOnce(Response.json(data));
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body)).toEqual(data);
+    expect(site.send).toHaveBeenCalledOnce();
+    const sent = site.send.mock.lastCall![0];
+    expect(sent.url).toBe(targets.sm.service + "/auth/one-tap" + suffix);
+    expect(sent.headers.get("cookie")).toBe(cookie || null);
+    expect(sent.headers.get("x-one-tap-challenge")).toBe("fixture");
+    expect(sent.headers.has("authorization")).toBe(false);
+  },
+);
 
 it("requires a same-origin verified Game session for an sm upgrade handoff", async () => {
   using dir = tempDirectory("sm-game-session-");
@@ -1216,7 +1217,7 @@ it("keeps adjacent Game auth routes closed and rejects unrelated sm handoff dest
     [upgrade + "/", "GET"],
     [challenge, "GET"],
     [challenge + "/more", "POST"],
-    [studioGame.services.auth + "/one-tap", "POST"],
+    [studioGame.services.auth + "/one-tap/", "POST"],
   ] as const)
     expect((await site.read(path, site.headers(path), method)).status).toBe(404);
   const { origin: _origin, ...withoutOrigin } = site.headers(challenge);
