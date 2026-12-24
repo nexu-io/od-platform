@@ -89,7 +89,7 @@
       },
       "sources": {
         "packages/create-app/package.json": "34643abd390ed5aebc0c1bed53bb0aca5d6a6e290577553412c2c0753942bd04",
-        "packages/create-app/src/main.ts": "a871a82c865ec1cb67b90ca72f5676bc9c7577db1d6297a3db4a807ab3caecbe",
+        "packages/create-app/src/main.ts": "c61cd8abc26ab513cfb6e887a320982b7f6d8b21ab94ded5faf7025bd2293a9e",
         "packages/create-app/tsconfig.json": "6f57755bb4b70ddfc76a4d3e8d87e17e4730e9d1aa68efeaca01b33faf5be71c",
         "packages/create-app/tsdown.config.ts": "bbd6f2bb5b6841034c56d92fa696e6cb69cfc114eb73f6340bdd38089ad47a3b",
         "tsconfig.base.json": "2b8e3dcb8915ef378ef2c82a73453dee15a329c55d3450289b88386601e2615c"
