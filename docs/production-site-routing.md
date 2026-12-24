@@ -256,6 +256,31 @@ topologies retain strict client validation.
 `game_unknown_client_ip` includes the failed hop, address class and reason.
 A warning with `forwarded` set to `edge` indicates fallback. The reason
 distinguishes an invalid client, missing report and conflicting report.
+
+Only proxy chain, visitor address and Studio verification failures count
+toward these rejection events. Routing errors and malformed upgrade requests
+that return 400 are excluded. Search stderr for
+`site_request_rejected` even when HTTP observation is off. This replaces
+`game_unknown_client_ip` on rejected requests. Forwarded fallbacks keep
+their existing warning. The gateway records the status (400 or Studio 403),
+`reason`, `hop`, `hop_class`, optional `cf_report` and a gateway-generated
+`request_id`. On the forwarding path this matches `X-OD-Request-Id`.
+Studio checks the proxy chain first. After that, `missing_signature` means
+no signature header, `invalid_client` indicates missing or malformed visitor
+input or a verified unspecified address, and `invalid_proof` covers other
+verification failures. The client class describes supplied input only.
+
+Each listener starts a 60-second window on its first rejection. It logs
+one sample per status, reason, hop and address class in that window. At
+the end, even if traffic stops, it emits one `site_rejection_summary` per
+status, reason and hop across all address classes. Sum `total` on summary
+events alone for rejection volume. `suppressed` counts requests without
+a sample and is already included in `total`. For example, 100 unsigned
+requests in two address classes yield two samples and one summary with
+`total` 100 and `suppressed` 98. Windows are local to each listener and
+a process exit can discard the current window. Neither event includes
+a URL, cookie, signature or IP.
+
 With HTTP observation enabled, correlate events by `request_id`. Local
 rejection logs include `route_namespace` and `cloudflare_egress` when the
 request reaches passthrough routing. A null egress flag means the visitor

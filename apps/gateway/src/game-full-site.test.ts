@@ -1263,14 +1263,8 @@ function overlayOptions() {
 }
 
 function transport(cover: boolean, upstream: RequestListener, options?: GatewayOptions) {
-  return fixture(
-    upstream,
-    true,
-    false,
-    cidrs,
-    mount,
-    cover ? (options ?? overlayOptions()) : undefined,
-  );
+  const overrides = cover ? (options ?? overlayOptions()) : undefined;
+  return fixture(upstream, true, false, cidrs, mount, overrides);
 }
 
 it("requires explicit shared Test settings and rejects mixed services and partitions", () => {
@@ -1311,6 +1305,12 @@ it("requires explicit shared Test settings and rejects mixed services and partit
 it("accepts only the exact host and direct ALB and Cloudflare chain except local probes", async () => {
   const upstream = vi.fn<RequestListener>(reflectIp);
   const { read } = await transport(true, upstream);
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {
+    throw new Error("warning unavailable");
+  });
+  const { status, headers, data } = await read("/motion", "GET", { "x-forwarded-for": "" });
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect([status, data.length, headers["x-od-request-id"]]).toEqual([400, 0, undefined]);
   const probe = { host: "127.0.0.1:8787", "x-forwarded-for": "" };
   for (const path of ["/motion/_shell/healthz", "/motion/_shell/readyz"])
     expect((await read(path, "GET", probe)).status).toBe(200);

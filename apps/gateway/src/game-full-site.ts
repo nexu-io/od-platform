@@ -21,6 +21,7 @@ import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
 import { GameForwardObservation } from "./game-forward-observation.ts";
+import { siteRejectionLogger } from "./site-rejection.ts";
 import { identifySiteError, rawSiteError } from "./site-response.ts";
 import { beginSiteRequest, noteGameForward } from "./request-observation.ts";
 
@@ -107,7 +108,7 @@ function hopClass(value: string | undefined) {
   return inRange(ip, cloudflare) ? "cloudflare_" + family : family;
 }
 
-function resolveClient(
+export function resolveClient(
   request: IncomingMessage,
   trusted: ProductionSite["trusted"],
   mode: "strict" | "passthrough" | "studio" | "ingress" = "strict",
@@ -163,6 +164,7 @@ function resolveClient(
       edgeFallback: true,
     };
   }
+  if (mode === "studio") return { reason: "proxy_chain", hop: "proxy", hop_class: hopClass(edge) };
   if (!ip || (mode !== "ingress" && !valid))
     return {
       reason: "invalid_client",
@@ -187,11 +189,7 @@ function resolveClient(
   return { ip };
 }
 
-export function productionIp(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
-  return resolveClient(request, trusted).ip;
-}
-
-function siteClient(request: IncomingMessage, trusted: Site["trusted"]) {
+export function siteClient(request: IncomingMessage, trusted: Site["trusted"]) {
   const { ingress, alb, cloudflare: edge } = trusted;
   return ingress
     ? resolveClient(request, [ingress, alb, edge], "ingress")
@@ -439,6 +437,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
   };
   const sockets = new Set<Socket>();
   let forced = false;
+  const rejected = siteRejectionLogger();
   let unknownIpTotal = 0;
 
   function clientFor(request: IncomingMessage) {
@@ -470,6 +469,18 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       const signed = resolved.verifiedStudioChain ? studio.verify(request) : undefined;
       const visitor = canonicalIp(signed);
       if (!visitor || visitor === "0.0.0.0" || visitor === "::") {
+        if (!resolved.verifiedStudioChain) rejected(403, log.requestId, resolved);
+        else {
+          const supplied = request.headers["x-od-studio-client-ip"];
+          const kind = hopClass(typeof supplied === "string" ? supplied : undefined);
+          const missing = request.headers["x-od-studio-signature"] === undefined;
+          const invalid = signed !== undefined || ["missing", "empty", "malformed"].includes(kind);
+          rejected(403, log.requestId, {
+            reason: missing ? "missing_signature" : invalid ? "invalid_client" : "invalid_proof",
+            hop: "client",
+            hop_class: kind,
+          });
+        }
         response.once("finish", () => log.record(403));
         response.writeHead(403).end();
         return;
@@ -495,6 +506,12 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       );
     if (!ip || ip === "0.0.0.0" || resolved.edgeFallback) {
       unknownIpTotal++;
+      if (!ip) {
+        rejected(400, log.requestId, resolved);
+        response.once("finish", () => log.record(400));
+        response.writeHead(400).end();
+        return;
+      }
       console.warn(
         JSON.stringify({
           event: "game_unknown_client_ip",
@@ -507,11 +524,6 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           ...(log.detailed && { request_id: log.requestId }),
         }),
       );
-      if (!ip) {
-        response.once("finish", () => log.record(400));
-        response.writeHead(400).end();
-        return;
-      }
     }
     const route =
       upstreams || studio?.deployment === "test"

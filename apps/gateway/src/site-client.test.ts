@@ -105,6 +105,26 @@ it("rejects ALB and non-Cloudflare proxy clients but accepts public Cloudflare e
   expect(seen).toEqual([worker]);
 });
 
+it("samples mounted client failures without adding response headers", async () => {
+  using warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  using site = await productionFixture({ ...forward, motion: true }, undefined, undefined, chain);
+  for (const path of ["/motion", "/motion/_svc/auth/login"]) {
+    const reply = await site.read(path, headers("invalid"));
+    expect(reply.status).toBe(400);
+    expect(reply.headers["x-od-request-id"]).toBeUndefined();
+  }
+  expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    {
+      event: "site_request_rejected",
+      status: 400,
+      request_id: expect.any(String),
+      reason: "invalid_client",
+      hop: "client",
+      hop_class: "malformed",
+    },
+  ]);
+});
+
 it("keeps strict resolution outside two-hop Cloudflare passthrough", async () => {
   const client = headers(worker);
   using site = await productionFixture(forward, undefined, undefined, chain);
@@ -179,8 +199,13 @@ it("classifies failed hops without raw input when detailed observation is off", 
     });
     expect(reply.status).toBe(hop === "client" ? 200 : 400);
     expect(JSON.parse(String(warnings.mock.calls.at(-1)?.[0]))).toEqual({
-      event: "game_unknown_client_ip",
-      total: warnings.mock.calls.length,
+      ...(hop === "client"
+        ? { event: "game_unknown_client_ip", total: warnings.mock.calls.length }
+        : {
+            event: "site_request_rejected",
+            status: 400,
+            request_id: reply.headers["x-od-request-id"],
+          }),
       reason,
       hop,
       hop_class: kind,
@@ -287,4 +312,15 @@ it("accepts an empty WebSocket handshake but rejects framed payloads and untrust
   expect(seen).toHaveLength(1);
   expect(seen[0]?.headers["x-forwarded-for"]).toBe(worker);
   expect(seen[0]?.headers["content-length"]).toBeUndefined();
+});
+
+it.each(["/motion", "/"])("preserves the 400 response at %s if the warning fails", async (path) => {
+  using site = await productionFixture({ ...forward, motion: true }, undefined, undefined, chain);
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {
+    throw new Error("warning unavailable");
+  });
+  const reply = await site.read(path, headers("invalid"));
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect([reply.status, reply.body, reply.headers["cache-control"]]).toEqual([400, "", undefined]);
+  expect(typeof reply.headers["x-od-request-id"]).toBe(path === "/" ? "string" : "undefined");
 });

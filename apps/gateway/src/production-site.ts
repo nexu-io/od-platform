@@ -1,3 +1,5 @@
+import { rejectionRequestId } from "./request-observation.ts";
+import { siteRejectionLogger } from "./site-rejection.ts";
 import { accountRollout } from "./account-rollout.ts";
 import { clientScope } from "./client-scope.ts";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
@@ -7,7 +9,7 @@ import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-deliver
 import { productionGameShell } from "../../../registry/production-site.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import { createGateway, type GatewayOptions } from "./app.ts";
-import { productionIp } from "./game-full-site.ts";
+import { resolveClient } from "./game-full-site.ts";
 import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { matchesSiteRegistry, matchesRehearsalRegistry } from "./ogsd.ts";
@@ -94,6 +96,7 @@ export function productionRequestListener(
   else if (options.mount || options.deployment !== deployment)
     throw new Error("Invalid production site");
   const origin = new URL(siteMount(site).exitOrigin);
+  const rejected = siteRejectionLogger();
   const { client, scoped } = clientScope(options, origin);
   const motion = site.motion && productGateway(scoped, site, false);
   const game = site.game && productGateway(scoped, site, true, Boolean(motion));
@@ -110,8 +113,12 @@ export function productionRequestListener(
     const route = productionRoute(incoming, site, false);
     if (route === "probe") return probes.fetch(c.req.raw, c.env);
     if (options.isDraining?.()) return c.body(null, 503, { Connection: "close" });
-    const ip = productionIp(incoming, site.trusted);
-    if (!ip) return c.body(null, 400);
+    const resolved = resolveClient(incoming, site.trusted);
+    const { ip } = resolved;
+    if (!ip) {
+      rejected(400, rejectionRequestId(c.env.outgoing), resolved);
+      return c.body(null, 400);
+    }
     if (route === "upstream" || route === "invalid" || route === "too-long") return c.notFound();
     if (route === "missing" || (route === "game-paired" && (!motion || !game))) return c.notFound();
     const handler = route.startsWith("game-") ? game : motion;
