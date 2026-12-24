@@ -116,28 +116,41 @@ it.each([
   }
 });
 
-it("serves only the separate scraper endpoint without admitting scrape traffic", async () => {
-  const metrics = new GatewayMetrics();
-  const server = listenMetrics(metrics, 0, "prod");
-  try {
-    await once(server, "listening");
-    expect((server.address() as AddressInfo).address).toBe("127.0.0.1");
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const request = (path: string) =>
-      new Promise<IncomingMessage>((resolve, reject) =>
-        get(url + path, resolve).once("error", reject),
-      );
-    const response = await request("/metrics");
-    expect(response.headers["content-type"]).toContain("text/plain");
-    expect(await text(response)).toContain('od_http_admitted_total{service="od-gateway"} 0');
-    const missing = await request("/healthz");
-    expect(missing.statusCode).toBe(404);
-    missing.resume();
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-});
+it.each([undefined, "127.0.0.2"])(
+  "serves the production scraper on %s without admitting scrape traffic",
+  async (podIp) => {
+    const metrics = new GatewayMetrics();
+    const server = listenMetrics(metrics, 0, "prod", podIp);
+    metrics.complete(base);
+    try {
+      await once(server, "listening");
+      expect((server.address() as AddressInfo).address).toBe(podIp ?? "127.0.0.1");
+      const url = `http://${podIp ?? "127.0.0.1"}:${(server.address() as AddressInfo).port}`;
+      const request = (path: string) =>
+        new Promise<IncomingMessage>((resolve, reject) =>
+          get(url + path, resolve).once("error", reject),
+        );
+      const response = await request("/metrics");
+      expect(response.headers["content-type"]).toContain("text/plain");
+      const body = await text(response);
+      expect(body).toContain("od_ops_http_requests_total{");
+      expect(body).toContain("od_ops_http_duration_seconds_bucket{");
+      expect(
+        body
+          .trim()
+          .split("\n")
+          .every((line) => /^(?:# TYPE )?od_ops_http_/u.test(line)),
+      ).toBe(Boolean(podIp));
+      expect(body.includes('od_http_admitted_total{service="od-gateway"} 0')).toBe(!podIp);
+      const missing = await request("/healthz");
+      expect(missing.statusCode).toBe(404);
+      missing.resume();
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
 
 it("accepts only two bounded authentication states and never identifies program calls", () => {
   const metrics = new GatewayMetrics();

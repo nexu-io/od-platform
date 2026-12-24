@@ -265,6 +265,12 @@ export const observationEnv =
     ? deployment
     : undefined;
 
+const podIp = process.env.OD_PROD_OPS_POD_IP;
+export const opsPodIp =
+  observationEnv === "prod" && podIp && isIP(podIp) === 4 && podIp !== "0.0.0.0"
+    ? podIp
+    : undefined;
+
 export function readMetricsPort(port: number): number | undefined {
   if (!observationEnv || process.env.OD_METRICS_PORT === undefined) return;
   const value = process.env.OD_METRICS_PORT;
