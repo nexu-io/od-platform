@@ -31,6 +31,7 @@ import {
   readMotionEditorPreload,
   readPort,
   readMetricsPort,
+  opsPodIp,
   observationEnv,
   readFeatureSettings,
   readStatisticsConsentSettings,
@@ -266,7 +267,7 @@ const handleRequest = productionSite
 if (preview) startPreviewCleanup(preview);
 const metricsServer =
   metrics && metricsPort !== undefined && observationEnv
-    ? listenMetrics(metrics, metricsPort, observationEnv)
+    ? listenMetrics(metrics, metricsPort, observationEnv, opsPodIp)
     : undefined;
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const site = productionSite

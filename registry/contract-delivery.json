@@ -1,0 +1,14 @@
+{
+  "previousSourceIndexSha256": "91b9377321d4ecd8a0a9bf12d92e0565abda4e7a62f0cb1fd11a530e1d015442",
+  "sourceIndexSha256": "9f1595d84c9e71eb7ca701a289a9618e6902541ac175a1db157a6d87d9c97d57",
+  "deliveries": [
+    {
+      "nodeId": "shared.contracts",
+      "deliveryId": "contracts-0.1.0-alpha.6"
+    },
+    {
+      "nodeId": "shared.shell-sdk",
+      "deliveryId": "shell-sdk-0.1.0-alpha.6"
+    }
+  ]
+}

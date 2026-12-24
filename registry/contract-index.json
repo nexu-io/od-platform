@@ -3,12 +3,16 @@
   "schemaSha256": "f3282e2d317028ed3df71f70f4ca9e559079ea674ed81ef4b8b28b6595c7e47c",
   "producers": {
     "@opendesignai/contracts": {
-      "version": "0.1.0-alpha.5",
+      "version": "0.1.0-alpha.6",
       "manifest": "packages/contracts/package.json",
       "exports": {
         ".": {
           "types": "./dist/index.d.ts",
           "default": "./dist/index.js"
+        },
+        "./rollout": {
+          "types": "./dist/rollout.d.ts",
+          "default": "./dist/rollout.js"
         },
         "./testing": {
           "types": "./dist/testing.d.ts",
@@ -20,7 +24,7 @@
       },
       "dependencies": {},
       "sources": {
-        "packages/contracts/package.json": "fe59af9e2e52734a1a7a892587f4453b96dd2ebbf64a8addc80c80d455c101e7",
+        "packages/contracts/package.json": "d92143f58521a9305e35171c81efac62bdf9b66fd9f8a066157b9a67b314361a",
         "packages/contracts/src/bridge.ts": "cc207cf08000cf2850065c4cd30d88dd09a6ed44f953f1d3d4687ddcf1f2dbff",
         "packages/contracts/src/capabilities/billing.ts": "69ad15b7f15e33e3eed70f1bbeb348bfc766c67ff299c1113642aeb04a56e94a",
         "packages/contracts/src/capabilities/catalog.ts": "418558d0c95fd7663bae736af2faa2390cd6327455de5225e27016c56be5f8e9",
@@ -46,6 +50,8 @@
         "packages/contracts/src/paths.ts": "edaf0bfec44469393833e8f42ce12c87cbdd288baf46643a3ece4205b8e2117c",
         "packages/contracts/src/product-binding.ts": "30a5c0e43df4b9e180db0bfb7a9eac64bcabcf4bcaacd26faa94f7c1b132d7bd",
         "packages/contracts/src/registry.ts": "19c43ded295c980734b41509dcb3d3ce3799e4306d5d614255537464132e5f48",
+        "packages/contracts/src/rollout/index.ts": "75e5e60235eec8756b347d42a1ff590e1c1b8dae182a39204de194feb0cab7fa",
+        "packages/contracts/src/rollout/vectors.ts": "92416dfbbdf87bc5bbeb5d72ed5f11b461b338454a6abb0825e38ae53e6b1ac0",
         "packages/contracts/src/startup-markup.ts": "e83b1b9c2f95813c12dc0687d6636e3e49b65329930640c4e3934f269ab22c46",
         "packages/contracts/src/testing/check-host.ts": "c248be39c860ae5d51677fc40fc1db01a8211cb2fe72c6c3052f93df77f66fc8",
         "packages/contracts/src/testing/check-product.ts": "37bcd786ada1bb9e113e0dcaa18e1ef59d9e97dba2ef1125ecdd3fc290c124f9",
@@ -58,11 +64,12 @@
         "packages/contracts/src/testing/index.ts": "368d9e328f8c9b740f1f1a414571b9a2183c835346694929b751fcabbe0ef8f9",
         "packages/contracts/src/testing/runtime-effects.ts": "bbf6a0a3153b4f78057c909e49c3a842dc4ef61fa44ec2964e8dcb29560258d6",
         "packages/contracts/tsconfig.json": "f8e33b00f728ca64f4190347a5ee489acf5ec5c5a9fea187c5aa9abcc8298dfe",
-        "packages/contracts/tsdown.config.ts": "b9275cda40d947ac5a3eb6d744aee3c43f7fccbea0e16105047744c2198673e4",
+        "packages/contracts/tsdown.config.ts": "366cefeda9599abaddf5555b12eecadcc9e211435cbf8de8d2346ac1f78ca2ff",
         "tsconfig.base.json": "2b8e3dcb8915ef378ef2c82a73453dee15a329c55d3450289b88386601e2615c"
       },
       "apiSnapshots": {
         "packages/contracts/api/contracts-capabilities.api.d.ts": "3b1c3d0b27c0c8a9e08d96f2a1d81bd804d8bb2a7d95a7b02fa15957b122d80e",
+        "packages/contracts/api/contracts-rollout.api.d.ts": "c070387140e783cec2bacc81d45e6c61b3d18e1077ffeee1691f7b0a71c26e4a",
         "packages/contracts/api/contracts-testing.api.d.ts": "25a45b6d9d34de55e0f197d61aad0591db1c18c39d9f9b991111b6a5d7b75d41",
         "packages/contracts/api/contracts.api.d.ts": "0d531fdcee06d503ff21f5d3a38f2362a83f35dc48096e5b864889737c00d00f"
       },
@@ -78,11 +85,11 @@
         "./package.json": "./package.json"
       },
       "dependencies": {
-        "@opendesignai/contracts": "0.1.0-alpha.5"
+        "@opendesignai/contracts": "0.1.0-alpha.6"
       },
       "sources": {
         "packages/create-app/package.json": "34643abd390ed5aebc0c1bed53bb0aca5d6a6e290577553412c2c0753942bd04",
-        "packages/create-app/src/main.ts": "a871a82c865ec1cb67b90ca72f5676bc9c7577db1d6297a3db4a807ab3caecbe",
+        "packages/create-app/src/main.ts": "c61cd8abc26ab513cfb6e887a320982b7f6d8b21ab94ded5faf7025bd2293a9e",
         "packages/create-app/tsconfig.json": "6f57755bb4b70ddfc76a4d3e8d87e17e4730e9d1aa68efeaca01b33faf5be71c",
         "packages/create-app/tsdown.config.ts": "bbd6f2bb5b6841034c56d92fa696e6cb69cfc114eb73f6340bdd38089ad47a3b",
         "tsconfig.base.json": "2b8e3dcb8915ef378ef2c82a73453dee15a329c55d3450289b88386601e2615c"
@@ -105,7 +112,7 @@
         "./package.json": "./package.json"
       },
       "dependencies": {
-        "@opendesignai/contracts": "0.1.0-alpha.5"
+        "@opendesignai/contracts": "0.1.0-alpha.6"
       },
       "sources": {
         "apps/gateway/src/account-rollout.ts": "bc50a15e9df7da2e5d523b47cd8a433bc5f0b42de9942905157ec9b9b7ca7b76",
@@ -122,7 +129,7 @@
         "apps/gateway/src/design-test.ts": "6ea861e569a1cd69872941be5109b2d84894e68d5c7b04cf8cab300bfcc0bb51",
         "apps/gateway/src/document-locale.ts": "f25607e5546d9bb624887d81148f9f8ba05ba58de0f06c24ca1ea7fcfd16a60c",
         "apps/gateway/src/document-startup.ts": "4b5200bd4de7364540d5a2f6deccf3e7d973229b3381c168431cb4a55413bd7e",
-        "apps/gateway/src/env.ts": "0e4c8f62b02f1bee05c12ce153cf5fc9b9dc110370971ee3770bbc1825cc7ffd",
+        "apps/gateway/src/env.ts": "56263987788146e223934e6c36dcfefcbf502372b6a1d2e6df7d0e11208a83c3",
         "apps/gateway/src/feature-decision.ts": "ba43783390b45989440b1dff3d9689599ac0e5a785d30e590cc3ab0d1827b908",
         "apps/gateway/src/feature-ofrep.ts": "b3289571c14007eb3f066c15ab8481eee5b43b1bf80f015e76a5c1c279e49cef",
         "apps/gateway/src/fetch-with-host.ts": "74f2dca5af0fbfff9a46cd6e444f45b76e6835278d4a21ec163c7cb3fff06ca6",
@@ -142,7 +149,7 @@
         "apps/gateway/src/game-session-request.ts": "ec0a37bc88a7902c42e769c3d8f3488dd76f35a998131fa4d3a6f5fd274e2378",
         "apps/gateway/src/game-session-response.ts": "06f84e73076033eb83188d22e6dcfb34e21bf4618e04acce90311cc8acab8e7b",
         "apps/gateway/src/game-session.ts": "4f469680060db2299c6fb8acd246fdf59399232d31e0a835b5346a852065dc87",
-        "apps/gateway/src/gateway-metrics.ts": "32a5d496c9c03091beacefbf0087b7b695dd7158605b0cfb48cfe11042fa14ab",
+        "apps/gateway/src/gateway-metrics.ts": "f13d609e96b65d39a808af87c67aa8bae7c2c2079a37a88145e6321f70cb77df",
         "apps/gateway/src/http-dimensions.ts": "83a483bef4edd504d0dcb92e0f769feba54db39ce2f421ce29975ece883da295",
         "apps/gateway/src/lane-cookies.ts": "375799c537ee29519236d47d40b18fdb4a4bbed9f7aeb55645ce356c4e7cfac6",
         "apps/gateway/src/lane-session.ts": "68aba8cd31991d8bc6a061696a34ab4b242afda10a09f10758a56debabf352ef",
@@ -197,7 +204,7 @@
         "packages/contracts/src/product-binding.ts": "30a5c0e43df4b9e180db0bfb7a9eac64bcabcf4bcaacd26faa94f7c1b132d7bd",
         "packages/contracts/src/registry.ts": "19c43ded295c980734b41509dcb3d3ce3799e4306d5d614255537464132e5f48",
         "packages/contracts/src/startup-markup.ts": "e83b1b9c2f95813c12dc0687d6636e3e49b65329930640c4e3934f269ab22c46",
-        "packages/dev-runtime/package.json": "d2c38eb930ecec025efac9509ef7c0cb047df2fb99b6fca48f48d9f2bdcc2159",
+        "packages/dev-runtime/package.json": "b27346e5e6e0e09749257ac2789fd34d94e288cdf59566babdf27c9078c48abf",
         "packages/dev-runtime/scripts/build.ts": "f0b4a3d92d80a33b1ebad0e9d117d2f56e0465af05cc111a725920b61b6c20cd",
         "packages/dev-runtime/src/cli/artifact.ts": "22a63040092de61cf3d88b81ad2c35a3e0922b43c550f721a0549d272abbf005",
         "packages/dev-runtime/src/cli/check-package.ts": "629b0287775a5d6f1ce56570c14c70a11d988e48200d4691dc50cd81168f5276",
@@ -217,7 +224,7 @@
         "packages/dev-runtime/src/vite.ts": "9f895b7c12e45ae58c52eb37a1b8e0410e666a1015c6c3ce25223436671a5e40",
         "packages/dev-runtime/tsconfig.json": "02b63766714406efef5007b340e3c39ef9bfc7a66c4009738fc387731874e6ff",
         "packages/dev-runtime/tsdown.config.ts": "bfee14dd36095863ae2dbe534c9013b551e55754ac8de196087cdd58acd8864d",
-        "packages/shell-sdk/package.json": "fddf95e4e1e9c5b801e1b25ccf56ee595a65233f2f4eb3171de92f7efa4e122f",
+        "packages/shell-sdk/package.json": "0c91daa14d77c9c606b75f19971cc4eed058f8b37deb6e74faea5d45b6ef8c6d",
         "registry/campaign-schema.ts": "f3f7d9b8f9eb8fba77b8b9264a77cfd59c4efd9a97c0f19145299bffe110666f",
         "registry/campaign-types.ts": "f8bf28fd4f9060bf17779a6e669057b0a3321d624af6b402b6b37bf5ee7b26b0",
         "registry/design-test-machine.ts": "21ea3e06fc929696e6ca4e64307a0a63eabc408ccc7a80bc236c0fb1bf220cc8",
@@ -270,7 +277,7 @@
       "schemas": {}
     },
     "@opendesignai/shell-sdk": {
-      "version": "0.1.0-alpha.5",
+      "version": "0.1.0-alpha.6",
       "manifest": "packages/shell-sdk/package.json",
       "exports": {
         ".": {
@@ -284,10 +291,10 @@
         "./package.json": "./package.json"
       },
       "dependencies": {
-        "@opendesignai/contracts": "0.1.0-alpha.5"
+        "@opendesignai/contracts": "0.1.0-alpha.6"
       },
       "sources": {
-        "packages/shell-sdk/package.json": "fddf95e4e1e9c5b801e1b25ccf56ee595a65233f2f4eb3171de92f7efa4e122f",
+        "packages/shell-sdk/package.json": "0c91daa14d77c9c606b75f19971cc4eed058f8b37deb6e74faea5d45b6ef8c6d",
         "packages/shell-sdk/src/feature-prefix.ts": "20dc4952e7f1671f271ae77b247af8d306bc9c2f9cb084bfdd79cfc0e1d0f2a0",
         "packages/shell-sdk/src/feature-transport.ts": "d926c9c6eb6c6af74f52f7241172f0cfa272ffea8886f4010528731da64a3911",
         "packages/shell-sdk/src/features.ts": "09712b042379de4bf7d9d1879058f4e8edaf41c23674954e504ffc5586c4c321",

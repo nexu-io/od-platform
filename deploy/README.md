@@ -365,8 +365,8 @@ identity or eligibility.
 
 Set `OD_METRICS_PORT` to a decimal port distinct from `PORT` for `GET /metrics`.
 An invalid or unavailable port leaves HTTP serving and logs running. Fixed Test
-is configured to scrape port 8080 separately from the gateway Service. Production binds
-only to `127.0.0.1`. Preserve the existing `od_http_*` views. The additional
+is configured to scrape port 8080 separately from the gateway Service. Production defaults
+to `127.0.0.1`. Preserve the existing `od_http_*` views. The additional
 `od_ops_http_requests_total` counter and `od_ops_http_duration_seconds` histogram
 use only surface, backend, route_group, outcome and status_class. Sum within one
 view. A client abort or stream error can follow a 2xx response. An abort before
@@ -374,8 +374,10 @@ headers has null status and class `none`.
 
 #### Infrastructure handoff
 
-- Keep the Test chart switch scoped to Test. For approved production, provide a
-  trusted pod-local collector for loopback scraping. Restrict collection and
+- Keep the Test chart switch scoped to Test. For approved production, set
+  `OD_PROD_OPS_POD_IP` from `status.podIP` to bind only the two `od_ops_http_*` families
+  on that IPv4 address. Missing, invalid or wildcard input retains loopback.
+  Require a Prometheus-only NetworkPolicy before activation. Restrict collection and
   forwarding to authorized workloads. Keep the port out of Services and ingress.
 - Allowlist gateway completion lines in Alloy for restricted Loki storage. Bind
   deployment, service, instance and region from trusted target metadata. Reject

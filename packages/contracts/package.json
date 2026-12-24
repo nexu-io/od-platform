@@ -1,6 +1,6 @@
 {
   "name": "@opendesignai/contracts",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "Contract between the OpenDesign platform shell and openX product apps: manifest, host bridge, capabilities, negotiation and contract tests.",
   "license": "Apache-2.0",
   "repository": {
@@ -18,6 +18,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./rollout": {
+      "types": "./dist/rollout.d.ts",
+      "default": "./dist/rollout.js"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",
