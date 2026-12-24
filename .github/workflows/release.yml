@@ -147,7 +147,7 @@ jobs:
     name: Publish
     needs: [verify, archive-index]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     environment: npm
     permissions:
       id-token: write # npm exchanges the GitHub OIDC token for a publish token.
@@ -202,11 +202,6 @@ jobs:
               echo "Verified existing $name@$version; skipping publication."
               continue
             fi
-            if ! npm publish "$tarball" --tag="$dist_tag" --access public --provenance --ignore-scripts --registry=https://registry.npmjs.org/; then
-              echo "::warning::Publish failed for $name@$version; checking exact registry identity."
-            fi
-            if [[ "$(bash check-release-publication.sh "$tarball")" != published ]]; then
-              echo "::error::The registry did not confirm the packed $name@$version."
-              exit 1
-            fi
+            npm publish "$tarball" --tag="$dist_tag" --access public --provenance --ignore-scripts --registry=https://registry.npmjs.org/
+            bash check-release-publication.sh "$tarball" --wait
           done
