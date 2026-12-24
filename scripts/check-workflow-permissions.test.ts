@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { parse } from "yaml";
 import { checkWorkflows } from "./check-workflow-permissions.ts";
 
 const checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
@@ -28,6 +30,40 @@ it("accepts explicit read-only checks and a main push only attestation", () => {
   expect(check({}, { jobs: { "attest-motion": job } })).toEqual([]);
   expect(check({}, { jobs: { "attest-motion": attest } })).not.toEqual([]);
 });
+it("requires the exact non-deploying orbit-test environment only on fixed Test registration", () => {
+  const name = "gateway-release.yml";
+  const workflow = parse(readFileSync(`.github/workflows/${name}`, "utf8"));
+  const { register, "register-fixed-test": fixed } = workflow.jobs;
+  const inspect = (job: object, other = register) =>
+    checkWorkflows(
+      new Map([
+        [
+          name,
+          JSON.stringify({ ...workflow, jobs: { register: other, "register-fixed-test": job } }),
+        ],
+      ]),
+    );
+  expect(inspect(fixed)).toEqual([]);
+  for (const environment of [
+    "orbit-test",
+    { name: "another-environment", deployment: false },
+    { name: "orbit-test" },
+    { name: "orbit-test", deployment: true },
+    { name: "orbit-test", deployment: "false" },
+    { name: "orbit-test", deployment: false, url: "https://example.com" },
+  ]) {
+    expect(inspect({ ...fixed, environment })).toEqual([
+      "gateway-release.yml/register-fixed-test: unexpected environment",
+    ]);
+  }
+  expect(inspect(fixed, { ...register, environment: fixed.environment })).toEqual([
+    "gateway-release.yml/register: unexpected environment",
+  ]);
+  expect(inspect({ ...fixed, permissions: { contents: "write" } })).toEqual([
+    "gateway-release.yml/register-fixed-test: unexpected job permission",
+  ]);
+});
+
 it("limits Actions history access to read-only on the advisory job", () => {
   const history = (actions: string) =>
     check(
