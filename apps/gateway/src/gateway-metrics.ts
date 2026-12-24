@@ -211,6 +211,18 @@ export class GatewayMetrics {
     recordDuration(this.operations, opsKey(event, statusClass), event.duration_ms);
   }
 
+  operationRows() {
+    const rows: string[] = [];
+    rows.push("# TYPE od_ops_http_requests_total counter");
+    for (const [key, value] of this.operations)
+      rows.push(`od_ops_http_requests_total{${key}} ${value.count}`);
+    const opsDuration = "od_ops_http_duration_seconds";
+    rows.push(`# TYPE ${opsDuration} histogram`);
+    for (const [key, value] of this.operations)
+      rows.push(...renderHistogram(opsDuration, key, value));
+    return rows;
+  }
+
   render() {
     const name = "od_http_request_duration_seconds";
     const log = completionLog.stats();
@@ -233,13 +245,7 @@ export class GatewayMetrics {
       `# TYPE ${name} histogram`,
     ];
     for (const [key, value] of this.duration) rows.push(...renderHistogram(name, key, value));
-    rows.push("# TYPE od_ops_http_requests_total counter");
-    for (const [key, value] of this.operations)
-      rows.push(`od_ops_http_requests_total{${key}} ${value.count}`);
-    const opsDuration = "od_ops_http_duration_seconds";
-    rows.push(`# TYPE ${opsDuration} histogram`);
-    for (const [key, value] of this.operations)
-      rows.push(...renderHistogram(opsDuration, key, value));
+    rows.push(...this.operationRows());
     if (this.flagDuration.size) {
       const flagName = "od_feature_duration_seconds";
       rows.push(`# TYPE ${flagName} histogram`);
@@ -271,7 +277,13 @@ export class GatewayMetrics {
   }
 }
 
-export function listenMetrics(metrics: GatewayMetrics, port: number, env: "prod" | "test") {
+export function listenMetrics(
+  metrics: GatewayMetrics,
+  port: number,
+  env: "prod" | "test",
+  podIp?: string,
+) {
+  const opsHost = env === "prod" ? podIp : undefined;
   const server = createServer((request, response) => {
     if (request.method !== "GET" || request.url !== "/metrics") {
       response.writeHead(404).end();
@@ -281,10 +293,10 @@ export function listenMetrics(metrics: GatewayMetrics, port: number, env: "prod"
       "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
       "Cache-Control": "no-store",
     });
-    response.end(metrics.render());
+    response.end(opsHost ? metrics.operationRows().join("\n") + "\n" : metrics.render());
   });
   server.on("error", () => console.warn("od-platform gateway: metrics listener unavailable"));
   if (env === "test") server.listen(port);
-  else server.listen(port, "127.0.0.1");
+  else server.listen(port, opsHost ?? "127.0.0.1");
   return server;
 }
