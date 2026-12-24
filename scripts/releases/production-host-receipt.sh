@@ -4,9 +4,11 @@ shell=$1
 tag=$2
 digest=$3
 revision=$4
+variant=${5-prod-host}
+[[ "$variant" == prod-host || "$variant" == prod-studio ]]
 host="$shell/.od-motion-host.json"
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$revision" =~ ^[0-9a-f]{40}$ ]]
-[[ "$tag" =~ ^ghcr\.io/nexu-io/od-platform-gateway:prod-host-$revision-[0-9]+-[0-9]+$ ]]
+[[ "$tag" =~ ^ghcr\.io/nexu-io/od-platform-gateway:$variant-$revision-[0-9]+-[0-9]+$ ]]
 jq -e '.repo == "nexu-io/openmotion" and (.commit | test("^[0-9a-f]{40}$"))' compose/motion-pin.json >/dev/null
 jq -e '.schema == 1 and (.fingerprint | test("^[0-9a-f]{64}$")) and
   (.files | type == "object" and length > 0 and

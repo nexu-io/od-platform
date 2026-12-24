@@ -26,8 +26,8 @@ export function oneTap(options: {
   api: ReturnType<typeof sessionApi>;
   attribution: ReturnType<typeof oneTapAttribution>;
   track(event: TrackEvent): Promise<unknown>;
-  signedIn(): Promise<boolean>;
-  pricing(appUserId?: string): void;
+  signedIn(current: () => boolean): Promise<boolean>;
+  pricing: ((appUserId?: string) => void) | undefined;
   failed(): void;
 }) {
   const { api, attribution, track } = options;
@@ -39,7 +39,7 @@ export function oneTap(options: {
     active = undefined;
   }
 
-  function start(suppressed: boolean) {
+  function start(suppressed: boolean, current: () => boolean) {
     if (attempted || !api.canSignIn || window.parent !== window) return;
     attempted = true;
     const attemptId = crypto.randomUUID();
@@ -83,10 +83,11 @@ export function oneTap(options: {
     const { signal } = controller;
 
     async function prompt() {
+      if (signal.aborted || !current()) return;
       const response = await api.challenge(attemptId, signal);
       if (signal.aborted || response?.status === 404) return;
       const challenge: unknown = await readResponse(response);
-      if (signal.aborted) return;
+      if (signal.aborted || !current()) return;
       if (!response?.ok || !isPlainObject(challenge)) {
         failed(isPlainObject(challenge) ? challenge.code : "AUTH_UNAVAILABLE");
         return;
@@ -104,7 +105,7 @@ export function oneTap(options: {
         return;
       }
       const google = await loadGoogleIdentity(signal);
-      if (signal.aborted) return;
+      if (signal.aborted || !current()) return;
       if (!google) {
         observed("script_load_failed", "script_load_failed");
         return;
@@ -145,18 +146,19 @@ export function oneTap(options: {
 
     async function exchangeCredential(challengeId: string, idToken: string) {
       const landing = attribution.collect();
+      if (signal.aborted || !current()) return;
       const response = await api.exchange({ challengeId, idToken, ...landing }, signal);
       const data: unknown = await readResponse(response);
-      if (signal.aborted) return;
+      if (signal.aborted || !current()) return;
       if (!response?.ok || !isPlainObject(data) || data.authenticated !== true) {
         failed(isPlainObject(data) ? data.code : "AUTH_UNAVAILABLE");
         options.failed();
         return;
       }
-      if (!(await options.signedIn()) || signal.aborted) return;
+      if (!(await options.signedIn(current)) || signal.aborted) return;
       const plan = typeof data.planTier === "string" ? data.planTier.trim().toLowerCase() : "";
       const tier = planTiers.has(plan) ? plan : "unknown";
-      const upgrade = tier === "free" || tier === "go";
+      const upgrade = tier === "free" || tier === "go" ? options.pricing : undefined;
       const attributionProperties = Object.fromEntries(
         Object.entries({
           ref: landing.referralCode,
@@ -185,7 +187,7 @@ export function oneTap(options: {
           isPlainObject(data.user) && typeof data.user.appUserId === "string"
             ? data.user.appUserId
             : undefined;
-        options.pricing(userId);
+        upgrade(userId);
       }
     }
 

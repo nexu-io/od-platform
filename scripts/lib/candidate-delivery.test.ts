@@ -64,6 +64,20 @@ describe("reviewed candidate delivery binding", () => {
       /unregistered feature node|Duplicate nodeId|tombstoned ID|Invalid feature tree/,
     );
   });
+  it("binds a shared delivery only to its changed producer without a feature node", () => {
+    const shared = { ...pair, nodeId: "shared.contracts" };
+    const mapping = { ...binding, deliveries: [shared] };
+    expect(validate(mapping, { ...tree, nodes: [] })).toEqual([shared]);
+    expect(() =>
+      validate({ ...binding, deliveries: [{ ...pair, nodeId: "shared.shell-sdk" }] }),
+    ).toThrow("unchanged shared producer");
+    expect(() =>
+      validate(mapping, {
+        ...tree,
+        nodes: [{ ...node, nodeId: shared.nodeId, productId: shared.nodeId }],
+      }),
+    ).toThrow("Ambiguous");
+  });
   it("rejects a delivery ID reused for another registered node", () => {
     const other = { ...node, nodeId: "other", productId: "other" };
     expect(() =>

@@ -15,6 +15,7 @@ const writes = new Map<string, string[]>([
   ["archive-gateway-assets.yml/archive", oidc],
   ["gateway-release.yml/publish", publish],
   ["gateway-release.yml/archive", oidc],
+  ["register-production-host.yml/archive", oidc],
   ["gateway-release.yml/register", oidc],
   ["pr-preview-build.yml/build", attest],
   ["pr-preview-revoke.yml/revoke", oidc],
@@ -25,6 +26,7 @@ const writes = new Map<string, string[]>([
   ["production-gateway.yml/publish", publish],
   ["site-merge-gateway.yml/publish", publish],
   ["publish-gateway-image.yml/production", publish],
+  ["publish-gateway-image.yml/production-studio", publish],
   ["ogsd-gateway.yml/publish", publish],
   ["ogsd-gateway.yml/archive", oidc],
   ["publish-gateway-image.yml/ogsd", publish],
@@ -37,7 +39,9 @@ const writes = new Map<string, string[]>([
   ["release.yml/publish", oidc],
 ]);
 const reads = new Map<string, string[]>([
+  ["publish-gateway-image.yml/review-studio", ["pull-requests"]],
   ["site-merge-gateway.yml/build", ["pull-requests"]],
+  ["register-production-host.yml/verify", ["actions", "pull-requests", "attestations", "packages"]],
   ["site-merge-gateway.yml/publish", ["pull-requests"]],
   ["site-merge-gateway.yml/register", ["pull-requests", "packages", "attestations"]],
   ["ci.yml/harness-history", ["actions"]],
@@ -49,12 +53,13 @@ const reads = new Map<string, string[]>([
   ["gateway-release.yml/register", ["attestations"]],
   ["gateway-release.yml/register-fixed-test", ["attestations"]],
 ]);
-const environments = new Map([
+const environments = new Map<string, string | { name: "orbit-test"; deployment: false }>([
   ["release.yml/publish", "npm"],
   ["site-merge-gateway.yml/register", "orbit-test"],
+  ["register-production-host.yml/register", "orbit-test"],
   ["release-dev-runtime.yml/publish", "npm"],
   ["gateway-release.yml/register", "orbit-test"],
-  ["gateway-release.yml/register-fixed-test", "orbit-test"],
+  ["gateway-release.yml/register-fixed-test", { name: "orbit-test", deployment: false }],
   ["publish-gateway-image.yml/register-bootstrap", "orbit-test"],
   ["publish-staging-release.yml/publish", "od-staging-publish"],
   ["publish-design-test-artifacts.yml/publish", "orbit-test-design"],
@@ -66,9 +71,11 @@ const calls = new Map([
   ["release.yml/archive-index", "archive-contract-index.yml"],
   ["release-dev-runtime.yml/archive-index", "archive-contract-index.yml"],
   ["gateway-release.yml/archive", "archive-gateway-assets.yml"],
+  ["register-production-host.yml/archive", "archive-gateway-assets.yml"],
   ["publish-gateway-image.yml/archive-bootstrap", "archive-gateway-assets.yml"],
   ["ogsd-gateway.yml/archive", "archive-gateway-assets.yml"],
   ["publish-gateway-image.yml/production", "production-gateway.yml"],
+  ["publish-gateway-image.yml/production-studio", "production-gateway.yml"],
   ["publish-gateway-image.yml/ogsd", "ogsd-gateway.yml"],
   ["publish-gateway-image.yml/release", "gateway-release.yml"],
   ["publish-design-test.yml/publish", "publish-design-test-artifacts.yml"],
@@ -102,6 +109,10 @@ const secretNames = new Map([
   ["gateway-release.yml/register", [temporary]],
   ["site-merge-gateway.yml/register", ["ORBIT_SITE_MERGE_BUILD_TOKEN"]],
   ["gateway-release.yml/register-fixed-test", [fixed]],
+  [
+    "register-production-host.yml/register",
+    [fixed, "ORBIT_OD_COVER_BUILD_TOKEN", "ORBIT_HOST_READER"],
+  ],
   ["publish-design-test-artifacts.yml/publish", [design]],
   ["publish-design-test.yml/publish", [design]],
   ["publish-gateway-image.yml/release", [...sentry, temporary, fixed]],
@@ -191,6 +202,7 @@ function trustedEvents(name: string, events: string[], on: unknown) {
     ["build-game-test.yml", ["workflow_dispatch"]],
     ["build-test-app.yml", ["workflow_dispatch"]],
     ["site-merge-gateway.yml", ["workflow_dispatch"]],
+    ["register-production-host.yml", ["workflow_dispatch"]],
     ["ci.yml", ["push", "pull_request", "merge_group"]],
     ["pr-preview-build.yml", ["workflow_dispatch"]],
     ["pr-preview-revoke.yml", ["workflow_dispatch", "schedule"]],
@@ -263,7 +275,7 @@ function checkJob(id: string, job: Mapping, events: string[], workflows: Map<str
   const grants = Object.hasOwn(job, "permissions") ? job.permissions : {};
   if (!permissions(grants, id)) return "unexpected job permission";
   if (typeof job.secrets === "string") return "inherited secrets";
-  if (job.environment !== environments.get(id)) return "unexpected environment";
+  if (!isDeepStrictEqual(job.environment, environments.get(id))) return "unexpected environment";
   if (events.includes("workflow_run") && id !== "contract-candidate.yml/candidate")
     return "unreviewed follow-up job";
   if (!privilegedInputs(id, job)) return "unreviewed credentials";

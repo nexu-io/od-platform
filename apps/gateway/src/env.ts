@@ -1,3 +1,6 @@
+import { readServiceUpstreams } from "./service-upstreams.ts";
+import fixedTest from "../../../registry/fixed-test-site.json" with { type: "json" };
+import { sameSiteRouter } from "./studio-passthrough.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
 import { BlockList, isIP } from "node:net";
@@ -40,14 +43,22 @@ function productionSettings() {
   const env = process.env;
   const enabled = env.OD_PROD_APP_DELIVERY;
   const token = env.AWS_WEB_IDENTITY_TOKEN_FILE;
+  const auxiliaryRoles = [env.OD_PR_PREVIEW_ROLE_ARN, env.OD_FEATURE_DDB_READ_ROLE_ARN];
+  if (
+    env.OD_ASSET_ARCHIVE_BUCKET?.trim() === production.bucket ||
+    [env.AWS_ROLE_ARN, env.OD_POINTER_DDB_READ_ROLE_ARN, ...auxiliaryRoles].some(
+      (role) => role?.trim() === production.archiveReader,
+    )
+  )
+    throw new Error("Invalid use of production app archive settings");
   if (enabled === undefined || enabled === "0") {
     if (
       env.OD_POINTER_DDB_TABLE?.trim() === production.table ||
       env.OD_POINTER_DDB_TABLE?.trim().endsWith("/" + production.table) ||
       env.OD_POINTER_DDB_READ_ROLE_ARN?.trim() === production.pointerReader ||
       (env.OD_DEPLOYMENT_ENV !== "prod" &&
-        (env.AWS_ROLE_ARN?.trim() === production.archiveReader ||
-          env.OD_ASSET_ARCHIVE_BUCKET?.trim() === production.bucket))
+        (env.AWS_ROLE_ARN?.trim() === production.shellReader ||
+          env.OD_ASSET_ARCHIVE_BUCKET?.trim() === production.shellBucket))
     )
       throw new Error("Production readers require explicit production delivery");
     return;
@@ -56,9 +67,9 @@ function productionSettings() {
     enabled !== "1" ||
     env.OD_DEPLOYMENT_ENV !== "prod" ||
     env.OD_APP_ARCHIVE_PREFIX !== production.prefix ||
-    env.OD_ASSET_ARCHIVE_BUCKET !== production.bucket ||
+    env.OD_ASSET_ARCHIVE_BUCKET !== production.shellBucket ||
     env.OD_ASSET_ARCHIVE_REGION !== production.region ||
-    env.AWS_ROLE_ARN !== production.archiveReader ||
+    env.AWS_ROLE_ARN !== production.shellReader ||
     !token?.startsWith("/") ||
     token.trim() !== token ||
     env.AWS_PROFILE !== undefined ||
@@ -70,9 +81,9 @@ function productionSettings() {
     env.OD_APP_STORE !== undefined ||
     env.OD_MOTION_STORE !== undefined ||
     env.OD_FEATURE_DDB_TABLE?.trim() === production.table ||
-    [env.OD_PR_PREVIEW_ROLE_ARN, env.OD_FEATURE_DDB_READ_ROLE_ARN].some(
+    auxiliaryRoles.some(
       (role) =>
-        role?.trim() === production.archiveReader || role?.trim() === production.pointerReader,
+        role?.trim() === production.shellReader || role?.trim() === production.pointerReader,
     ) ||
     env.OD_OGSD_GAME_MOUNT === "1" ||
     env.OD_TRAFFIC_DRILL_ENABLED === "1" ||
@@ -254,6 +265,12 @@ export const observationEnv =
     ? deployment
     : undefined;
 
+const podIp = process.env.OD_PROD_OPS_POD_IP;
+export const opsPodIp =
+  observationEnv === "prod" && podIp && isIP(podIp) === 4 && podIp !== "0.0.0.0"
+    ? podIp
+    : undefined;
+
 export function readMetricsPort(port: number): number | undefined {
   if (!observationEnv || process.env.OD_METRICS_PORT === undefined) return;
   const value = process.env.OD_METRICS_PORT;
@@ -274,6 +291,29 @@ export function readPort(): number {
   throw new Error(`PORT must be an integer from 1 to 65535, got ${JSON.stringify(value)}`);
 }
 
+export function readHttpTimeouts() {
+  const max = 2_147_483_647;
+  // Both full-site ALBs retire idle connections after 3,600 seconds.
+  const keepAliveTimeout = envInteger(
+    "OD_HTTP_KEEP_ALIVE_TIMEOUT_MS",
+    3_660_000,
+    3_600_001,
+    max - 10_000,
+  );
+  const headersTimeout = envInteger(
+    "OD_HTTP_HEADERS_TIMEOUT_MS",
+    keepAliveTimeout + 10_000,
+    keepAliveTimeout + 1,
+    max,
+  );
+  const requestTimeout = envInteger("OD_HTTP_REQUEST_TIMEOUT_MS", 0, 0, max);
+  if (requestTimeout > 0 && requestTimeout < headersTimeout)
+    throw new Error(
+      "OD_HTTP_REQUEST_TIMEOUT_MS must be zero or at least OD_HTTP_HEADERS_TIMEOUT_MS",
+    );
+  return { keepAliveTimeout, headersTimeout, requestTimeout };
+}
+
 function readShutdownTimeout(): number {
   const value = process.env.OD_SHUTDOWN_TIMEOUT_MS;
   if (value === undefined) return 25_000;
@@ -283,7 +323,13 @@ function readShutdownTimeout(): number {
   );
 }
 
-export function readShutdownSettings() {
+export function readShutdownSettings(fullSite = false) {
+  if (
+    fullSite &&
+    process.env.OD_SHUTDOWN_DELAY_MS === undefined &&
+    process.env.OD_SHUTDOWN_TIMEOUT_MS === undefined
+  )
+    return { delay: 10_000, timeout: 60_000 };
   const timeout = readShutdownTimeout();
   const value = process.env.OD_SHUTDOWN_DELAY_MS ?? "0";
   if (!/^(?:0|[1-9][0-9]{0,4})$/u.test(value))
@@ -297,7 +343,7 @@ export function readShutdownSettings() {
 
 /** Optional archive bucket and its AWS region. EKS supplies the web identity settings. */
 export function readArchiveSettings() {
-  productionSettings();
+  const prod = productionSettings();
   const bucket = process.env.OD_ASSET_ARCHIVE_BUCKET;
   const region = process.env.OD_ASSET_ARCHIVE_REGION;
   const roleArn = process.env.AWS_ROLE_ARN;
@@ -340,14 +386,15 @@ export function readArchiveSettings() {
     region,
     roleArn,
     webIdentityTokenFile,
-    concurrencyLimit: archiveInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
-    queueLimit: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
-    queueTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
-    readTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_READ_TIMEOUT_MS", 5_000, 1, 60_000),
+    ...(prod && { appArchive: { bucket: production.bucket, roleArn: production.archiveReader } }),
+    concurrencyLimit: envInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
+    queueLimit: envInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
+    queueTimeoutMs: envInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
+    readTimeoutMs: envInteger("OD_ASSET_ARCHIVE_READ_TIMEOUT_MS", 5_000, 1, 60_000),
   };
 }
 
-function archiveInteger(name: string, fallback: number, min: number, max: number) {
+function envInteger(name: string, fallback: number, min: number, max: number) {
   const value = process.env[name];
   if (value === undefined) return fallback;
   const number = Number(value);
@@ -643,7 +690,7 @@ export function readGameFullSite(mount: ReturnType<typeof readMotionMount>) {
   };
 }
 
-function proxyRanges(name: string, value: string | undefined) {
+export function proxyRanges(name: string, value: string | undefined) {
   const trusted = new BlockList();
   for (const entry of (value ?? "").split(",")) {
     const [network = "", bits = "", extra] = entry.trim().split("/");
@@ -662,12 +709,25 @@ function proxyRanges(name: string, value: string | undefined) {
   return trusted;
 }
 
+declare const OD_STUDIO_ONLY: boolean;
+export const studioGateway =
+  typeof OD_STUDIO_ONLY === "undefined" ? process.env.OD_STUDIO_GATEWAY === "1" : OD_STUDIO_ONLY;
+
+export function hasConfiguredServiceUpstreams() {
+  return Boolean(readServiceUpstreams(process.env));
+}
+
 export function readProductionSite() {
+  if ((process.env.OD_STUDIO_SAME_SITE_ENABLED ?? "0") !== (studioGateway ? "1" : "0"))
+    throw new Error("Invalid OD_STUDIO_SAME_SITE_ENABLED for gateway build");
+  const studio = studioGateway ? sameSiteRouter(process.env) : undefined;
   const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
     process.env;
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
-  const test = env.OD_TEST_SITE_HOST !== undefined;
+  const upstreams = readServiceUpstreams(env);
+  const testHost = env.OD_TEST_SITE_HOST;
+  const test = testHost !== undefined;
   const accountRollout = env.OD_ACCOUNT_ROLLOUT === "1";
   if (
     (env.OD_ACCOUNT_ROLLOUT !== undefined && !accountRollout && env.OD_ACCOUNT_ROLLOUT !== "0") ||
@@ -678,7 +738,9 @@ export function readProductionSite() {
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
-      env.OD_TEST_SITE_HOST !== new URL(overlay.origin).host ||
+      (testHost !== new URL(overlay.origin).host && testHost !== fixedTest.host) ||
+      (testHost === fixedTest.host &&
+        (OD_PROD_MOTION_MOUNT !== "0" || OD_PROD_GAME_MOUNT !== "0" || accountRollout)) ||
       flags.includes(undefined) ||
       !OD_PROD_PROXY_CHAIN ||
       env.OD_GAME_TEST_OVERLAY === "1" ||
@@ -707,7 +769,7 @@ export function readProductionSite() {
   if (flags.some((value) => value !== undefined && value !== "0" && value !== "1"))
     throw new Error("Production site switches must be 0 or 1");
   if (
-    (!test && process.env.OD_DEPLOYMENT_ENV !== "prod") ||
+    (!test && !studio && env.OD_DEPLOYMENT_ENV !== "prod") ||
     readMotionMount() ||
     process.env.OD_GAME_FULL_SITE_URL
   )
@@ -725,7 +787,9 @@ export function readProductionSite() {
       media?.every(isMotionMediaOrigin) && {
         motionMediaOrigins: media,
       }),
-    ...(test && { test: true as const }),
+    ...(studio && { studio }),
+    ...(test && { test: true as const, testOrigin: "https://" + testHost }),
+    ...(upstreams && { upstreams }),
     ...(accountRollout && { accountRollout: true as const }),
     motion,
     game,

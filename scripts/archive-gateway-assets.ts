@@ -10,7 +10,7 @@ import { assertPublicTree } from "./lib/public-tree.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const exec = promisify(execFile);
-const [imageFiles, releaseId] = process.argv.slice(2);
+const [imageFiles, releaseId, readback] = process.argv.slice(2);
 if (!imageFiles || !releaseId || !RELEASE_DIGEST.test(releaseId) || !bucket || !region) {
   throw new Error(
     "Expected extracted image files, an image digest, OD_ASSET_ARCHIVE_BUCKET and OD_ASSET_ARCHIVE_REGION",
@@ -46,6 +46,7 @@ if (
 }
 
 async function put(key: string, file: string, sha256: string, contentType?: string) {
+  let created = false;
   try {
     await exec("aws", [
       ...aws,
@@ -59,7 +60,8 @@ async function put(key: string, file: string, sha256: string, contentType?: stri
       file,
       ...(contentType ? ["--content-type", contentType] : []),
     ]);
-    return true;
+    if (readback !== "--read-back") return true;
+    created = true;
   } catch (error) {
     if (!(
       error instanceof Error &&
@@ -76,7 +78,7 @@ async function put(key: string, file: string, sha256: string, contentType?: stri
   if (actual !== sha256) {
     throw new Error(`Archive digest mismatch for ${key}: expected ${sha256}, got ${actual}`);
   }
-  return false;
+  return created;
 }
 
 const entries = Object.entries(assets);

@@ -7,10 +7,12 @@ export const productionWeights: readonly number[] = Object.freeze([0, 1, 5, 25, 
 export const production = {
   region: "us-east-1",
   account: "186593931982",
-  bucket: "refly-prod-od-gateway-assets-186593931982",
+  bucket: "refly-prod-od-app-releases-186593931982",
+  shellBucket: "refly-prod-od-gateway-assets-186593931982",
   prefix: "app-releases/prod/",
   table: "refly-prod-od-release-pointers",
-  archiveReader: "arn:aws:iam::186593931982:role/refly-prod-od-gateway-assets-fixed-reader",
+  archiveReader: "arn:aws:iam::186593931982:role/refly-prod-od-app-releases-reader",
+  shellReader: "arn:aws:iam::186593931982:role/refly-prod-od-gateway-assets-fixed-reader",
   pointerReader: "arn:aws:iam::186593931982:role/refly-prod-od-release-pointers-reader",
 } as const;
 

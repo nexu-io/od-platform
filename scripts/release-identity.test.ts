@@ -38,7 +38,7 @@ const check = (patch: Partial<Identity>) =>
 
 it("keeps unverified static workflow consumers separate and blocked", () => {
   const rows = readLedger(platformLedger);
-  expect(rows).toHaveLength(7);
+  expect(rows).toHaveLength(10);
   for (const row of rows) {
     const text = readFileSync(".github/workflows/" + row.workflow, "utf8");
     expect(text).toContain("secrets." + row.bindingRef);

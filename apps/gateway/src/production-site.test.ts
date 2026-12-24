@@ -9,6 +9,7 @@ import { client, direct, productionFixture } from "../../../scripts/lib/producti
 afterEach(() => vi.unstubAllEnvs());
 const xff = (value: string) => ({ "x-forwarded-for": value, "x-real-ip": "forged" });
 const upgrade = { connection: "Upgrade", upgrade: "websocket" };
+const internal = { host: "127.0.0.1:8787", "x-forwarded-for": "" };
 const onlySite = { forward: true, motion: false, game: false };
 const both = { ...onlySite, motion: true, game: true };
 const discovery = [
@@ -60,12 +61,33 @@ it("keeps full-site HTTP and upgrade traffic flowing while readiness is withdraw
     socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
   );
   expect((await fixture.read("/readyz")).status).toBe(503);
-  expect((await fixture.read("/healthz")).status).toBe(200);
+  expect((await fixture.read("/healthz", internal)).status).toBe(200);
   expect((await fixture.read("/")).status).toBe(200);
   expect((await fixture.read("/", upgrade)).status).toBe(403);
   fixture.drain();
   expect((await fixture.read("/")).status).toBe(503);
   expect((await fixture.read("/", upgrade)).status).toBe(503);
+});
+
+it("forwards public health pages while preserving direct probes and readiness", async () => {
+  using fixture = await productionFixture(both, undefined, (req, res) => {
+    res.writeHead(req.url === "/healthz" ? 404 : 200, { "content-type": "text/html" }).end(req.url);
+  });
+  const { read } = fixture;
+  for (const path of ["/healthz", "/motion/_shell/healthz"]) {
+    const response = await read(path);
+    expect(response.status).toBe(path === "/healthz" ? 404 : 200);
+    expect(response.body).toBe(path);
+    expect((await read(path + "?q=1")).body).toBe(path + "?q=1");
+    expect((await read(path, { host: "wrong.example" })).status).toBe(400);
+    expect((await read(path, xff("invalid"))).status).toBe(400);
+    expect((await read(path, upgrade)).status).toBe(400);
+  }
+  expect((await read("/readyz")).body).toBe('{"ok":true}');
+  fixture.drain();
+  expect((await read("/healthz")).status).toBe(503);
+  expect((await read("/healthz", internal)).status).toBe(200);
+  expect((await read("/readyz", internal)).status).toBe(503);
 });
 
 const flags = [false, true];
@@ -95,6 +117,9 @@ it.each(
     "/api/games",
     "/motionx",
     "/studios/games",
+    "/studios/game/text-to-video?model=a%2Fb&tag=x&tag=y",
+    "/studios/game/image-to-video",
+    "/studios/game/other/deep",
     "/auth/upgrade-handoff?targetPath=/pricing",
     discovery[1] + "/extra",
   ]) {
@@ -115,7 +140,12 @@ it.each(
     expect((await read(path)).status).toBe(settings.motion ? 503 : legacy);
     expect((await read(path, upgrade)).status).toBe(settings.motion ? 400 : ws);
   }
-  for (const path of ["/studios/game", "/studios/game/editor/a", "/studios/game/other/deep"]) {
+  for (const path of [
+    "/studios/game",
+    "/studios/game/explore",
+    "/studios/game/editor/a",
+    "/studios/game/play/one",
+  ]) {
     expect((await read(path)).status).toBe(settings.game ? 503 : legacy);
     expect((await read(path, { accept: "application/json" })).status).toBe(legacy);
     expect((await read(path, {}, "POST")).status).toBe(legacy);
@@ -132,14 +162,14 @@ it.each(
     expect((await read(path, upgrade)).status).toBe(settings.game ? 400 : ws);
   }
   for (const path of ["/healthz", "/readyz"]) {
-    const probe = await read(path, { host: "127.0.0.1", "x-forwarded-for": "" });
+    const probe = await read(path, internal);
     expect(probe.body).toBe('{"ok":true}');
     expect(probe.headers["x-original"]).toBeUndefined();
     expect((await read(path, upgrade)).status).toBe(400);
   }
   fixture.drain();
   expect((await read("/readyz")).status).toBe(503);
-  expect((await read("/healthz")).status).toBe(200);
+  expect((await read("/healthz", internal)).status).toBe(200);
   expect((await read("/", upgrade)).status).toBe(503);
   expect((await read("/")).status).toBe(settings.forward ? 503 : 404);
 });
@@ -149,6 +179,10 @@ it("applies the same canonical ownership before HTTP and upgrades", async () => 
     "/mo%74ion",
     "/motion%252f_svc",
     "/Studios/Game/app",
+    "/studios/game/Explore",
+    "/studios/game/editor/a%2Fb",
+    "/studios/game/editor/a%20",
+    "/studios/game/play/%61",
     "/studios//game",
     "/studios/game/../other",
     "/api/x/../game/games",

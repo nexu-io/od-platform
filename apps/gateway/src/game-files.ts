@@ -2,9 +2,10 @@ import { assetMimeType } from "./asset-headers.ts";
 import { failure } from "./game-session-response.ts";
 
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+const chatExport = new RegExp(`^/super-agent/chats/${uuid}/export$`, "u");
 const asset = new RegExp(`^/assets/${uuid}/versions/${uuid}/file$`, "u");
 const play = new RegExp(
-  `^/games/[\\w~-]+/play/(?:~t/[\\w-]+(?:\\.[\\w-]+)?/)?(?:\\.publication/(${uuid})/)?(?:[\\w-][\\w.-]*/)*[\\w-][\\w.-]*$`,
+  `^/games/[\\w~-]+/play/(?:~t/[\\w-]+(?:\\.[\\w-]+)?/)?(?:\\.publication/(${uuid})/)?(.+)$`,
   "u",
 );
 const brand = new Map([
@@ -13,10 +14,28 @@ const brand = new Map([
   ["package.zip", "application/zip"],
 ]);
 
+function validPlayFile(raw: string) {
+  try {
+    const path = decodeURIComponent(raw);
+    if (path.length > 240 || /[\p{Cc}\\:?#]|%[\da-f]{2}/iu.test(path)) return false;
+    const segments = path.split("/");
+    return (
+      segments.every(
+        (part) => part && !part.startsWith(".") && part !== "~t" && part.trim() === part,
+      ) && segments.map(encodeURIComponent).join("/") === raw
+    );
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return false;
+  }
+}
+
 function fileType(path: string, workspace: boolean) {
   const name = path.toLowerCase();
   if (/\.[cm]?js$/u.test(name)) return "javascript";
   if (name.endsWith(".md") || (workspace && name.endsWith(".markdown"))) return "text/markdown";
+  const source = !workspace && /\.(tsx?|jsx|ya?ml|xml|wgsl)$/u.exec(name);
+  if (source) return "source/" + source[1];
   if (name.endsWith(".ogg")) return "audio/ogg";
   if (name.endsWith(".wav")) return "audio/wav";
   if (
@@ -43,20 +62,24 @@ export function gameFile(
   if (asset.test(path)) return { target: motion, type: "asset" };
   const match = play.exec(path);
   if (match) {
+    const relative = match[2];
+    if (!relative || !validPlayFile(relative)) return;
     const extension = /\.(webp|png|jpe?g|gif|avif)$/u.exec(path)?.[1];
-    if (extension && (method === "GET" || match[1]))
+    if (extension && /^[\w./-]+$/u.test(relative) && (method === "GET" || match[1]))
       return {
         target: cloud,
         type: "image/" + (extension === "jpg" ? "jpeg" : extension),
         guest: true,
       };
-    if (method === "GET" && dest === "empty") return { target: cloud, type: fileType(path, false) };
+    if (dest === "empty" && (method === "GET" || match[1]))
+      return { target: cloud, type: fileType(path, false) };
     return;
   }
   if (method !== "GET") return;
+  if (chatExport.test(path) && !query.size) return { target: cloud, type: "chat-zip" };
   if (/^\/games\/[\w~-]+\/trailer\/(?:video|clips\/[\w-]+)$/u.test(path))
     return { target: cloud, type: "video/mp4" };
-  if (/^\/games\/external-cover\/[\w~-]+$/u.test(path))
+  if (/^\/games\/external-cover\/ext-[a-z0-9][a-z0-9-]{1,120}$/u.test(path))
     return { target: cloud, type: "cover", guest: true };
   if (
     path !== "/super-agent/uploads/tickets" &&
@@ -79,9 +102,20 @@ export function gameFile(
 
 function matches(type: string, media: string) {
   const image = /^image\/[\w.+-]+$/u.test(media);
-  if (type === "cover") return image;
+  if (type === "cover") return /^image\/(?:webp|png|jpeg|gif|avif)$/u.test(media);
+  if (type === "chat-zip") return media === "application/zip";
   const assetMedia = image || /^(?:(?:video|audio)\/[\w.+-]+|model\/gltf-binary)$/u.test(media);
   if (type === "asset") return assetMedia;
+  if (type.startsWith("source/")) {
+    if (media === "application/octet-stream" || /^text\/[\w.+-]+$/u.test(media)) return true;
+    if (type === "source/xml") return media === "application/xml";
+    if (type === "source/jsx") return media === "application/javascript";
+    if (type === "source/ts" || type === "source/tsx")
+      return media === "application/typescript" || media === "application/javascript";
+    return (
+      (type === "source/yaml" || type === "source/yml") && /^application\/(?:x-)?yaml$/u.test(media)
+    );
+  }
   if (type === "javascript") return /^(?:text|application)\/javascript$/u.test(media);
   if (type === "attachment")
     return (
@@ -133,13 +167,43 @@ function validPartialRange(range: string | null, length: string | null) {
   return length === null || (/^\d+$/u.test(length) && BigInt(length) === end - start + 1n);
 }
 
+function pinnedEntry(request: Request, response: Response) {
+  if (response.status !== 302 || request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (!/^\/cloud-api\/games\/[\w~-]+\/play\/index\.html$/u.test(url.pathname)) return;
+  const revisions = url.searchParams.getAll("revision");
+  const revision = revisions[0];
+  if (
+    revisions.length !== 1 ||
+    !revision ||
+    !/^[\w.:@-]{1,128}$/u.test(revision) ||
+    revision === "." ||
+    revision === ".."
+  )
+    return;
+  url.pathname = url.pathname.replace(
+    /index\.html$/u,
+    ".revision/" + encodeURIComponent(revision) + "/index.html",
+  );
+  url.searchParams.delete("revision");
+  url.searchParams.delete("rev");
+  if (response.headers.get("location") === url.pathname + url.search) return url;
+}
+
 export async function gameFileResponse(
-  response: Response,
+  send: (request: Request) => Promise<Response>,
+  request: Request,
   type: string,
-  method: string,
   storage: string | undefined,
   bucket = "/",
 ) {
+  const { method } = request;
+  let response = await send(request);
+  const pinned = pinnedEntry(request, response);
+  if (pinned) {
+    await response.body?.cancel();
+    response = await send(new Request(pinned, request));
+  }
   const { status, headers: source, body } = response;
   const headers = new Headers({
     "cache-control": "private, no-store",
@@ -161,7 +225,11 @@ export async function gameFileResponse(
     headers.set("location", location);
     return new Response(null, { status, headers });
   }
-  if (type === "export" || (status >= 400 && status !== 416)) {
+  if (
+    type === "export" ||
+    (type === "chat-zip" && status !== 200) ||
+    (status >= 400 && status !== 416)
+  ) {
     await body?.cancel();
     return failure(status >= 400 ? status : 502);
   }
@@ -186,7 +254,10 @@ export async function gameFileResponse(
   if (status === 206 && range) headers.set("content-range", range);
   headers.set(
     "content-type",
-    media.startsWith("text/") || media === "application/javascript" || media === "application/xml"
+    media.startsWith("text/") ||
+      media === "application/javascript" ||
+      media === "application/xml" ||
+      (type.startsWith("source/") && media !== "application/octet-stream")
       ? "text/plain; charset=utf-8"
       : media,
   );

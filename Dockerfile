@@ -4,6 +4,7 @@ RUN npm install --global pnpm@12.26.0
 COPY . .
 RUN pnpm install --frozen-lockfile
 ARG OD_PROD_REMOTE_HOST=0
+ARG OD_STUDIO_GATEWAY=0
 ARG OD_APP_COMPOSITION
 ARG OD_MOTION_TARBALL
 ARG OD_MOTION_SOURCE
@@ -11,7 +12,10 @@ ARG OD_TEST_REMOTE_HOST=0
 ARG OD_OGSD_GAME_HOST=0
 ARG OD_PLATFORM_SOURCE
 ENV OD_PLATFORM_SOURCE=$OD_PLATFORM_SOURCE
-RUN if [ "$OD_OGSD_GAME_HOST" = "1" ]; then \
+RUN if [ "$OD_STUDIO_GATEWAY" = "1" ]; then \
+      test "$OD_PROD_REMOTE_HOST" = "1" && echo "$OD_PLATFORM_SOURCE" | grep -Eq '^[0-9a-f]{40}$' && test "${#OD_PLATFORM_SOURCE}" = 40; \
+    else test "$OD_STUDIO_GATEWAY" = "0"; fi && \
+    if [ "$OD_OGSD_GAME_HOST" = "1" ]; then \
       test "$OD_TEST_REMOTE_HOST" = "0" && test "$OD_APP_COMPOSITION" != "1" && test -n "$OD_MOTION_TARBALL" && test -n "$OD_MOTION_SOURCE"; \
     elif [ "$OD_OGSD_GAME_HOST" != "0" ]; then \
       exit 1; \

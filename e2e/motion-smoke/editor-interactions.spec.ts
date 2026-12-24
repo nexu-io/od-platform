@@ -309,6 +309,9 @@ test("forwards preview iframe hotkeys and leaves typed text in the editor input"
   const frame = previewFrame(editor);
   await expect(frame).toHaveCount(1);
   const composition = frame.contentFrame().locator("#main");
+  // The timeline updates before the preview swaps to the edited iframe.
+  await expect(composition.locator("#second")).toBeAttached();
+  await expect(composition.locator("#clip")).toHaveCount(0);
   await composition.focus();
   await expect(composition).toBeFocused();
   await page.keyboard.press("Space");

@@ -11,13 +11,14 @@ Use account `186593931982` in `us-east-1`. Confirm each grant before enabling
 the reader. Keep Test, staging, previews, Design and pilot signers out of every
 trust policy. Use temporary sessions and a separate role for each operation.
 
-- [ ] Reserve `s3://refly-prod-od-gateway-assets-186593931982/app-releases/prod/{game,motion}/<version>/`.
+- [ ] Reserve `s3://refly-prod-od-app-releases-186593931982/app-releases/prod/{game,motion}/<version>/`.
       Each version contains `release.json` and `files/<relative-path>`.
       Require conditional create with `If-None-Match: *`, SHA-256 checksums and
       retention of all versions. Deny overwrite and delete. Keep existing shell
       asset grants separate.
-- [ ] Grant the existing `refly-prod-od-gateway-assets-fixed-reader` only
-      `s3:GetObject` on these two additional prefixes. Each
+- [ ] Grant `refly-prod-od-app-releases-reader` only
+      `s3:GetObject` on the two product prefixes. Keep
+      `refly-prod-od-gateway-assets-fixed-reader` scoped to shell assets. Each
       `refly-prod-od-<app>-artifact-publisher` gets conditional `s3:PutObject`
       and `s3:GetObject` on its own prefix. No bucket listing is required.
 - [ ] Provision `refly-prod-od-release-pointers` with string partition key
@@ -25,7 +26,7 @@ trust policy. Use temporary sessions and a separate role for each operation.
       `prod#motion`. Each partition has `current` and append-only
       `audit#<16-digit-generation>` items. Enable backups.
 - [ ] Grant `refly-prod-od-release-pointers-reader` only `dynamodb:GetItem`.
-      The gateway reads current items consistently. Bind the two reader roles
+      The gateway reads current items consistently. Bind the three reader roles
       to the gateway's projected web identity. Grant
       `refly-prod-od-release-pointers-status` only `GetItem` and `Query`.
 - [ ] Grant `refly-prod-od-<app>-pointer-publisher` readback on that product's
@@ -46,7 +47,7 @@ trust policy. Use temporary sessions and a separate role for each operation.
 ## Build the host from a reviewed platform commit
 
 In **Publish gateway image**, manually select `main` and set only
-`production_host=true`. Turn off `compose_motion` (which defaults on), OGSD,
+`production_host=true`. Turn off `compose_motion`, OGSD,
 remote Test, fixed Test registration, Orbit registration and bootstrap.
 Mixed modes fail before publication. A push to main never selects this job.
 
@@ -87,22 +88,83 @@ deployed manifest digest for `OD_RELEASE_DIGEST` and `--x-od-release`.
 The CLI and gateway encode it losslessly as `prod-sha256-<hex>` in the schema
 2 rollout ID, including in audit entries. Status reports the HTTP digest form.
 
+## Build the dedicated production Studio gateway
+
+Use **Publish gateway image** on `main` after the dedicated Studio runtime
+([#438](https://github.com/nexu-io/od-platform/pull/438)) and this workflow
+are both on the reviewed main commit. Use the standalone main port of the runtime.
+A feature branch SHA cannot be published here.
+Confirm the approved 40-character lowercase SHA is still the main tip and that
+the approval covers publishing the Studio image. Do not substitute the current tip
+automatically if it changes.
+
+After approval, set `APPROVED_PLATFORM_SHA` to that exact commit and run:
+
+```sh
+gh workflow run publish-gateway-image.yml --repo nexu-io/od-platform --ref main \
+  -f studio_source="${APPROVED_PLATFORM_SHA:?}" -f compose_motion=false \
+  -f production_host=false -f ogsd_game_host=false -f test_remote_host=false \
+  -f register_orbit=false -f register_fixed_test=false -f bootstrap_fixed_test=false
+```
+
+All manual switches default off. Main pushes still compose Motion. For a
+manual composed image select `compose_motion=true` explicitly. An empty
+`studio_source` with all switches off selects the ordinary standalone image.
+A nonempty `studio_source` requires a merged main PR with approval on its final
+head and no outstanding change request. The read-only review job precedes
+`production-studio`. Production build authorization is a separate operator check.
+The workflow rejects mixed modes and
+mismatched revisions. Before building it checks for the Studio Dockerfile
+argument. It builds the `runtime` target for `linux/amd64` with
+`OD_PROD_REMOTE_HOST=1`, `OD_STUDIO_GATEWAY=1` and `OD_PLATFORM_SOURCE=<sha>`.
+The build checks the compiled gateway for the production verifier and rejects
+the Test bundle. The publisher rechecks the main tip, verifies the archive and
+runtime ID, Linux/amd64 image metadata, Studio label and revision, and pushes only
+`ghcr.io/nexu-io/od-platform-gateway:prod-studio-<sha>-<run>-<attempt>`.
+It pulls the digest, checks the shared files, and verifies build provenance
+for this exact run and attempt.
+No signing key or Orbit credentials are required.
+
+Keep the successful `production-studio / build` and `production-studio / publish`
+run, the digest in the summary and `studio-receipt-<run>-<attempt>/receipt.json`.
+Discard results from incomplete runs. For a separately approved registration:
+
+1. Match the dispatch SHA, run, attempt and tag to the receipt. Verify the digest
+   against the tag and the GitHub attestation for `production-gateway.yml` at
+   that main SHA and the original run attempt. Use the immutable
+   `release.artifact.uri` ending in `@sha256:…`.
+2. Confirm that `destination` is `od-platform-gateway-studio` and resolve its
+   dedicated production Orbit application ID with the platform owner. Stop if it
+   is absent, shared, or targets another release. Verify its registration and
+   deployment policies before proceeding.
+3. The receipt's `release` object contains `sourceRef`, `sourceSha`, `buildId`,
+   `buildUrl` and the container `artifact`. The separate registration owner adds
+   the verified `appId` after approval. This workflow never contacts Orbit or
+   deploys. Never pass this receipt to **Register production gateway host**,
+   Cover, fixed Test or the sm Test registration path.
+
 ## Reader configuration
 
 Leave `OD_PROD_APP_DELIVERY` unset or `0` for existing deployments.
 Enabling requires all of the following.
 
-| Setting                                            | Required value                                           |
-| -------------------------------------------------- | -------------------------------------------------------- |
-| `OD_PROD_APP_DELIVERY`, `OD_POINTER_DDB_ENABLED`   | `1` for both                                             |
-| `OD_DEPLOYMENT_ENV`                                | `prod`                                                   |
-| `OD_RELEASE_DIGEST`                                | `sha256:<64 lowercase hex digits>`                       |
-| `OD_ASSET_ARCHIVE_REGION`, `OD_POINTER_DDB_REGION` | `us-east-1`                                              |
-| `OD_ASSET_ARCHIVE_BUCKET`                          | `refly-prod-od-gateway-assets-186593931982`              |
-| `OD_APP_ARCHIVE_PREFIX`                            | `app-releases/prod/`                                     |
-| `OD_POINTER_DDB_TABLE`                             | `refly-prod-od-release-pointers`                         |
-| `AWS_ROLE_ARN`, `OD_POINTER_DDB_READ_ROLE_ARN`     | Exact archive and pointer reader ARNs from the checklist |
-| `AWS_WEB_IDENTITY_TOKEN_FILE`                      | Absolute projected token path                            |
+| Setting                                            | Required value                                         |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| `OD_PROD_APP_DELIVERY`, `OD_POINTER_DDB_ENABLED`   | `1` for both                                           |
+| `OD_DEPLOYMENT_ENV`                                | `prod`                                                 |
+| `OD_RELEASE_DIGEST`                                | `sha256:<64 lowercase hex digits>`                     |
+| `OD_ASSET_ARCHIVE_REGION`, `OD_POINTER_DDB_REGION` | `us-east-1`                                            |
+| `OD_ASSET_ARCHIVE_BUCKET`                          | `refly-prod-od-gateway-assets-186593931982`            |
+| `OD_APP_ARCHIVE_PREFIX`                            | `app-releases/prod/`                                   |
+| `OD_POINTER_DDB_TABLE`                             | `refly-prod-od-release-pointers`                       |
+| `AWS_ROLE_ARN`, `OD_POINTER_DDB_READ_ROLE_ARN`     | Exact shell and pointer reader ARNs from the checklist |
+| `AWS_WEB_IDENTITY_TOKEN_FILE`                      | Absolute projected token path                          |
+
+The gateway uses `AWS_ROLE_ARN` for shell assets. With delivery enabled it uses
+the same projected token to assume `refly-prod-od-app-releases-reader` directly
+for product objects in `refly-prod-od-app-releases-186593931982`. Keep the shell
+bucket and default role unchanged. A failed product read never retries against
+the shell bucket. The release CLI uses the product bucket for writes and readback.
 
 Supply the reviewed registry with enabled services, `motionDelivery: "import-map"`
 for Motion and `appDelivery: ["game"]` for Game. Omit local stores, AWS profiles,
@@ -187,6 +249,13 @@ on both Ready Pods and confirm the expected stable and candidate versions
 before another promotion. Existing documents keep their immutable URLs.
 A reduction takes effect as each gateway refreshes its leased pointer.
 This path schedules no changes and does not enable [guard](release-guard.md) enforcement.
+
+### Per-operation exception for long prompts
+
+The [long-prompt flow](rollout.md) groups each click by its operation ID. It can enter
+the 20% cohort without statistics consent. Analytics still requires consent. With DNT
+or GPC the caller omits the group ID. Explicit lists still apply, and full rollout
+allows entry. Gateway account routing below is unchanged.
 
 ### Audience and launch prerequisite
 

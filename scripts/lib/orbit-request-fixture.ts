@@ -19,7 +19,7 @@ export function orbitRequestServer(
         body: JSON.parse(body) as unknown,
       });
       const { status, body: receipt } = reply(requests.length);
-      response.writeHead(status).end(JSON.stringify(receipt));
+      response.writeHead(status).end(Buffer.isBuffer(receipt) ? receipt : JSON.stringify(receipt));
     });
   }).listen(0, "127.0.0.1");
 }

@@ -1,0 +1,189 @@
+name: Register production gateway host
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Reviewed od-platform main commit (40 lowercase hex digits)
+        type: string
+        required: true
+      build_run:
+        description: Original Publish gateway image run ID
+        type: string
+        required: true
+      build_attempt:
+        description: Original production host build attempt
+        type: string
+        required: true
+      digest:
+        description: Pulled production host digest (sha256)
+        type: string
+        required: true
+      management_checks:
+        description: Choose operator only after internal preflight and freeze confirmation for both apps
+        type: choice
+        required: true
+        default: workflow
+        options:
+          - workflow
+          - operator
+      destination:
+        description: Orbit app (gateway Test and Prod, or Cover Test only)
+        required: true
+        type: choice
+        options:
+          - app_3c25fc36b31149c5a31a993e0ab9ba64
+          - app_134d01e0a32c4d94b14ee2371d3410e1
+
+permissions: {}
+
+concurrency:
+  group: register-production-host
+  cancel-in-progress: false
+
+env:
+  SOURCE: ${{ inputs.source }}
+  BUILD_RUN: ${{ inputs.build_run }}
+  BUILD_ATTEMPT: ${{ inputs.build_attempt }}
+  DESTINATION: ${{ inputs.destination }}
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      attestations: read
+      packages: read
+    outputs:
+      digest: ${{ steps.verify.outputs.digest }}
+    steps:
+      - name: Require the exact main branch and workflow before checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != refs/heads/main ] ||
+             [ "$GITHUB_WORKFLOW_REF" != nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main ]; then
+            echo "::error::Expected the registration workflow on refs/heads/main."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the reviewed build, signed invocation and pulled host
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ inputs.digest }}
+          ARCHIVE_MODE: ${{ vars.OD_ASSET_ARCHIVE_MODE }}
+        run: |
+          set -euo pipefail
+          test "$ARCHIVE_MODE" = required
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash scripts/releases/verify-production-host.sh
+
+  smoke:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      digest: ${{ steps.smoke.outputs.digest }}
+    steps:
+      - name: Exercise the isolated gateway without credentials
+        id: smoke
+        env:
+          DIGEST: ${{ needs.verify.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/nexu-io/od-platform-gateway@$DIGEST"
+          docker pull "$image"
+          container=$(docker run -d --network none --cap-drop ALL "$image")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker exec -i "$container" node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
+          import { setTimeout } from "node:timers/promises";
+          const get = path => fetch("http://127.0.0.1:8787" + path, { redirect: "error" });
+          for (let i = 0; i < 30; i++) {
+            if (await get("/readyz").then(r => r.ok, () => false)) break;
+            await setTimeout(1000);
+          }
+          for (const path of ["/healthz", "/readyz", "/__od/registry"]) {
+            const response = await get(path);
+            assert.equal(response.status, 200);
+            const data = await response.json();
+            assert(path === "/__od/registry" ? Array.isArray(data.products) : data.ok === true);
+          }
+          const host = JSON.parse(readFileSync("/app/shell/.od-motion-host.json", "utf8"));
+          for (const [path, hash] of Object.entries(host.files)) {
+            const response = await get(path);
+            assert.equal(response.status, 200);
+            assert.equal(createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex"), hash);
+          }
+          JS
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+  archive:
+    needs: [verify, smoke]
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main' &&
+      vars.OD_ASSET_ARCHIVE_MODE == 'required' && needs.verify.outputs.digest != '' &&
+      needs.smoke.outputs.digest == needs.verify.outputs.digest
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/archive-gateway-assets.yml
+    with:
+      digest: ${{ needs.verify.outputs.digest }}
+
+  register:
+    needs: [verify, smoke, archive]
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main' &&
+      vars.OD_ASSET_ARCHIVE_MODE == 'required' && needs.verify.outputs.digest != '' &&
+      needs.smoke.outputs.digest == needs.verify.outputs.digest &&
+      needs.archive.outputs.archived_digest == needs.verify.outputs.digest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: orbit-test
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Register one verified release
+        env:
+          DIGEST: ${{ needs.verify.outputs.digest }}
+          ARCHIVED: ${{ needs.archive.outputs.archived_digest }}
+          SMOKED: ${{ needs.smoke.outputs.digest }}
+          MANAGEMENT_CHECKS: ${{ inputs.management_checks }}
+          ORBIT_HOST_READER: ${{ inputs.management_checks == 'workflow' && secrets.ORBIT_HOST_READER || '' }}
+          ORBIT_HOST_SPONSOR: ${{ inputs.management_checks == 'workflow' && vars.ORBIT_HOST_SPONSOR || '' }}
+          ORBIT_BUILD_TOKEN: ${{ (inputs.destination == 'app_3c25fc36b31149c5a31a993e0ab9ba64' && secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN) || (inputs.destination == 'app_134d01e0a32c4d94b14ee2371d3410e1' && secrets.ORBIT_OD_COVER_BUILD_TOKEN) || '' }}
+        run: |
+          set -euo pipefail
+          export -n ORBIT_HOST_READER ORBIT_HOST_SPONSOR ORBIT_BUILD_TOKEN
+          printf '%s\0%s\0%s' "$ORBIT_HOST_READER" "$ORBIT_HOST_SPONSOR" "$ORBIT_BUILD_TOKEN" |
+            node scripts/releases/register-production-host.ts "$SOURCE" "$BUILD_RUN" "$BUILD_ATTEMPT" \
+              "$DESTINATION" "$DIGEST" "$ARCHIVED" "$SMOKED" "$MANAGEMENT_CHECKS" >> "$GITHUB_STEP_SUMMARY"

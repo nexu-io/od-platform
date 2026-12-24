@@ -76,12 +76,57 @@ existing import map hashes in enforced policies intact.
 
 Each shell document receives a fresh nonce on the before-paint theme script, critical
 host style, generated import map and validated startup stylesheet when present.
-The trial rejects inline style attributes in reports, allows same-origin connections
+The default trial rejects inline style attributes in reports, allows same-origin connections
 and workers, and reports frames by default. On fixed Test, the OIDC Game document allows
 images, media and fonts from `https://releases.open-design.ai`, inline data images and
 the fixed gameplay frame. Use browser violation events to check integrations
 such as One Tap, playback and isolated previews before approving any additional sources.
 The policy has no reporting endpoint and sends no violation data off the page.
+
+### Shared-site Motion reports
+
+On mounted Motion pages at the shared Test or production origin, the trial also
+allows catalog media and sandboxed guide resources under `https://r.open-design.ai/files/`,
+data images, same-origin and blob frames, and only the site's own sign-in service.
+Connections include the Tracert events endpoint and the OpenMotion GitHub
+repository endpoint used for the star count. Storage and preview settings
+still apply independently.
+
+External guide scripts are limited to two exact content-addressed paths in
+`registry/motion-csp.json`. Never grant script access to the entire files directory.
+The first inline hash covers the catalog HTML's `data-motion-escape-bridge`.
+Verify the source document, both external scripts and that inline hash locally
+from the repository root with Node. This reads public files without executing them.
+
+```js
+import { createHash } from "node:crypto";
+import policy from "./registry/motion-csp.json" with { type: "json" };
+import assert from "node:assert/strict";
+
+async function read(file) {
+  const response = await fetch(policy.guideFiles + file, { redirect: "error" });
+  assert(response.ok);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), file);
+  return bytes.toString();
+}
+const html = await read("4ca1de84c4347f5a12d58fc351105d9285431a260709b2b30a988d619523ea57");
+for (const file of policy.guideScriptFiles) {
+  assert(html.includes(`<script src="${policy.guideFiles}${file}"`));
+  await read(file);
+}
+const bridge = html.split("<script data-motion-escape-bridge>")[1].split("</script>")[0];
+assert.equal(createHash("sha256").update(bridge).digest("base64"), policy.guideScriptHashes[0]);
+```
+
+The guide's blob and srcdoc frames inherit the document policy. They set a
+resource base and per-template style attributes. Only style attributes permit
+inline values. The guide's fixed inline elements use SHA-256 hashes. When
+updating the guide viewer, check the text content of its escape bridge and
+both collapsed and expanded appearance scripts, plus the injected stylesheet
+from OpenMotion's `templateMotionGuideDocument.ts`. Verify both frames with
+browser violation events. Keep unrecognized script text reportable. The
+gateway leaves enforced policies and the iframe sandbox unchanged.
 
 ### Optional Game model viewer and signed storage
 
@@ -447,6 +492,9 @@ page makes these calls directly through `services.product`.
 | One Tap                                                                  | UI control | `POST <services.auth>/one-tap/challenge`, then `POST <services.auth>/one-tap`. For Free and Go accounts with Pricing configured, the destination can use `GET <services.auth>/upgrade-handoff`. |
 | Sign out                                                                 | UI control | `POST <services.auth>/logout`. Confirmed logout rotates the tracking device ID and opts this browser out of automatic sign-in until the next sign-in.                                           |
 | Switch workspace                                                         | UI control | `POST <services.product>/account/workspaces/switch`, using the browser session.                                                                                                                 |
+
+Mounted Game refreshes the account in place after One Tap for every plan. Only an explicit
+checkout request can open the registered Game subscription page.
 
 #### Pending intent ownership
 

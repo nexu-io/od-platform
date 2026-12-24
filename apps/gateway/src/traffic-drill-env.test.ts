@@ -58,6 +58,20 @@ it.each([
   expect(env.testTrafficDrillRequested).toBe(false);
 });
 
+it.each([
+  ["prod", "10.2.1.4", "10.2.1.4"],
+  ["prod", "0.0.0.0", undefined],
+  ["prod", "invalid", undefined],
+  ["test", "10.2.1.4", undefined],
+] as const)(
+  "limits the ops bind address to production IPv4 (%s, %s)",
+  async (target, ip, expected) => {
+    vi.stubEnv("OD_PROD_HTTP_OBSERVATION", "1");
+    vi.stubEnv("OD_PROD_OPS_POD_IP", ip);
+    expect((await settings(target, undefined)).opsPodIp).toBe(expected);
+  },
+);
+
 it("keeps the production metrics listener separate and the Test drill off", async () => {
   vi.stubEnv("OD_PROD_HTTP_OBSERVATION", "1");
   const env = await settings("prod", "1");

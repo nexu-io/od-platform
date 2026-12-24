@@ -1,3 +1,4 @@
+import { completionLog } from "./request-observation.ts";
 import { createServer } from "node:http";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
@@ -130,9 +131,19 @@ export class GatewayMetrics {
   private operations = new Map<string, HistogramValue>();
   private duration = new Map<string, HistogramValue>();
   private flagDuration = new Map<"admission" | "evaluation", HistogramValue>();
+  private slowDocuments = new Counters();
+  private retryDelay: HistogramValue = { count: 0, sum: 0, hits: buckets.map(() => 0) };
   private drill = new Counters();
   private drillDuration: HistogramValue = { count: 0, sum: 0, hits: buckets.map(() => 0) };
   private drillLastWrite = 0;
+
+  slowGameDocument(reused: boolean) {
+    this.slowDocuments.add(`${serviceLabel},upstream_socket="${reused ? "reused" : "new"}"`);
+  }
+
+  gameDocumentRetry(durationMs: number) {
+    observeHistogram(this.retryDelay, durationMs);
+  }
 
   featureTiming(phase: "admission" | "evaluation", durationMs: number) {
     let value = this.flagDuration.get(phase);
@@ -200,9 +211,27 @@ export class GatewayMetrics {
     recordDuration(this.operations, opsKey(event, statusClass), event.duration_ms);
   }
 
+  operationRows() {
+    const rows: string[] = [];
+    rows.push("# TYPE od_ops_http_requests_total counter");
+    for (const [key, value] of this.operations)
+      rows.push(`od_ops_http_requests_total{${key}} ${value.count}`);
+    const opsDuration = "od_ops_http_duration_seconds";
+    rows.push(`# TYPE ${opsDuration} histogram`);
+    for (const [key, value] of this.operations)
+      rows.push(...renderHistogram(opsDuration, key, value));
+    return rows;
+  }
+
   render() {
     const name = "od_http_request_duration_seconds";
+    const log = completionLog.stats();
     const rows = [
+      "# TYPE od_http_completion_log_queue_bytes gauge",
+      `od_http_completion_log_queue_bytes{${serviceLabel}} ${log.queuedBytes}`,
+      "# TYPE od_http_completion_log_dropped_total counter",
+      `od_http_completion_log_dropped_total{${serviceLabel},priority="regular"} ${log.regular}`,
+      `od_http_completion_log_dropped_total{${serviceLabel},priority="priority"} ${log.priority}`,
       "# TYPE od_http_admitted_total counter",
       `od_http_admitted_total{${serviceLabel}} ${this.admitted}`,
       "# TYPE od_http_requests_total counter",
@@ -216,18 +245,22 @@ export class GatewayMetrics {
       `# TYPE ${name} histogram`,
     ];
     for (const [key, value] of this.duration) rows.push(...renderHistogram(name, key, value));
-    rows.push("# TYPE od_ops_http_requests_total counter");
-    for (const [key, value] of this.operations)
-      rows.push(`od_ops_http_requests_total{${key}} ${value.count}`);
-    const opsDuration = "od_ops_http_duration_seconds";
-    rows.push(`# TYPE ${opsDuration} histogram`);
-    for (const [key, value] of this.operations)
-      rows.push(...renderHistogram(opsDuration, key, value));
+    rows.push(...this.operationRows());
     if (this.flagDuration.size) {
       const flagName = "od_feature_duration_seconds";
       rows.push(`# TYPE ${flagName} histogram`);
       for (const [phase, value] of this.flagDuration)
         rows.push(...renderHistogram(flagName, `${serviceLabel},phase="${phase}"`, value));
+    }
+    const slowName = "od_game_document_slow_headers_total";
+    const slow = this.slowDocuments.render(slowName);
+    if (slow.length) rows.push(`# TYPE ${slowName} counter`, ...slow);
+    if (this.retryDelay.count) {
+      const retryName = "od_game_document_retry_delay_seconds";
+      rows.push(
+        `# TYPE ${retryName} histogram`,
+        ...renderHistogram(retryName, serviceLabel, this.retryDelay),
+      );
     }
     const drill = this.drill.render("od_traffic_drill_records_total");
     if (drill.length) rows.push("# TYPE od_traffic_drill_records_total counter", ...drill);
@@ -244,7 +277,13 @@ export class GatewayMetrics {
   }
 }
 
-export function listenMetrics(metrics: GatewayMetrics, port: number, env: "prod" | "test") {
+export function listenMetrics(
+  metrics: GatewayMetrics,
+  port: number,
+  env: "prod" | "test",
+  podIp?: string,
+) {
+  const opsHost = env === "prod" ? podIp : undefined;
   const server = createServer((request, response) => {
     if (request.method !== "GET" || request.url !== "/metrics") {
       response.writeHead(404).end();
@@ -254,10 +293,10 @@ export function listenMetrics(metrics: GatewayMetrics, port: number, env: "prod"
       "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
       "Cache-Control": "no-store",
     });
-    response.end(metrics.render());
+    response.end(opsHost ? metrics.operationRows().join("\n") + "\n" : metrics.render());
   });
   server.on("error", () => console.warn("od-platform gateway: metrics listener unavailable"));
   if (env === "test") server.listen(port);
-  else server.listen(port, "127.0.0.1");
+  else server.listen(port, opsHost ?? "127.0.0.1");
   return server;
 }

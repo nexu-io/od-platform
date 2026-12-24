@@ -12,6 +12,7 @@ import { gamePointerApp, motionTestKey, mountedReader } from "./game-mount.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { productionRequestListener } from "./production-site.ts";
+import { attachSiteErrors, SiteResponse } from "./site-response.ts";
 import { gameFullSite, productionListener } from "./game-full-site.ts";
 import type { GatewayOptions } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
@@ -24,11 +25,13 @@ import {
   readGameCloudflare,
   readGameSigning,
   readGameFullSite,
+  hasConfiguredServiceUpstreams,
   readProductionSite,
   readMotionMount,
   readMotionEditorPreload,
   readPort,
   readMetricsPort,
+  opsPodIp,
   observationEnv,
   readFeatureSettings,
   readStatisticsConsentSettings,
@@ -44,6 +47,7 @@ import {
   readResponseHeaderHosts,
   readShellHeaders,
   readShutdownSettings,
+  readHttpTimeouts,
   registryPath,
   shellDir,
 } from "./env.ts";
@@ -64,6 +68,7 @@ let productionSite: ReturnType<typeof readProductionSite>;
 let fullSite: ReturnType<typeof readGameFullSite>;
 let motionEditorPreload: ReturnType<typeof readMotionEditorPreload>;
 let port: number;
+let httpTimeouts: ReturnType<typeof readHttpTimeouts>;
 let shutdown: ReturnType<typeof readShutdownSettings>;
 let assetArchive: ReturnType<typeof readAssetArchive>;
 let appArchivePrefix: ReturnType<typeof readAppArchivePrefix>;
@@ -80,7 +85,8 @@ try {
   fullSite = readGameFullSite(mount);
   motionEditorPreload = readMotionEditorPreload();
   port = readPort();
-  shutdown = readShutdownSettings();
+  httpTimeouts = readHttpTimeouts();
+  shutdown = readShutdownSettings(Boolean(productionSite?.forward));
   responseHeaderHosts = readResponseHeaderHosts();
   shellHeaders = readShellHeaders();
   appArchivePrefix = readAppArchivePrefix();
@@ -94,6 +100,8 @@ try {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
+if (!productionSite?.forward && hasConfiguredServiceUpstreams())
+  console.warn("od-platform gateway: Design/OpenTV API upstreams require OD_PROD_FULL_SITE=1");
 
 // A bad registry stops the gateway here, with every problem listed.
 const registry = parseRegistry(await readFile(registryPath, "utf8"));
@@ -259,13 +267,14 @@ const handleRequest = productionSite
 if (preview) startPreviewCleanup(preview);
 const metricsServer =
   metrics && metricsPort !== undefined && observationEnv
-    ? listenMetrics(metrics, metricsPort, observationEnv)
+    ? listenMetrics(metrics, metricsPort, observationEnv, opsPodIp)
     : undefined;
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const site = productionSite
-  ? productionListener(productionSite, () => draining)
-  : fullSite && gameFullSite(fullSite, () => draining);
-const server = createServer((request, response) => {
+  ? productionListener(productionSite, () => draining, metrics)
+  : fullSite && gameFullSite(fullSite, () => draining, metrics);
+const serverOptions = site ? { ...httpTimeouts, ServerResponse: SiteResponse } : httpTimeouts;
+const server = createServer(serverOptions, (request, response) => {
   if (observationEnv)
     observeRequest(
       request,
@@ -290,8 +299,8 @@ const server = createServer((request, response) => {
 });
 
 if (site) {
-  server.requestTimeout = site.idleMs;
   server.on("upgrade", site.upgrade);
+  attachSiteErrors(server);
 }
 
 process.on("SIGTERM", () => {

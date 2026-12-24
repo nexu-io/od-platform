@@ -1,12 +1,24 @@
 const productionHost =
-  "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.production_host == 'true' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'";
+  "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && ((github.event.inputs.production_host == 'true' && !github.event.inputs.studio_source) || (github.event.inputs.production_host == 'false' && github.event.inputs.studio_source == github.sha)) && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'";
 const ogsd =
   "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.ogsd_game_host == 'true' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'";
 
 const siteMerge =
   "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main'";
 
+const registration =
+  "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/register-production-host.yml@refs/heads/main'";
+const smokeGate =
+  registration +
+  " && vars.OD_ASSET_ARCHIVE_MODE == 'required' && needs.verify.outputs.digest != '' && needs.smoke.outputs.digest == needs.verify.outputs.digest";
+
 export const workflowGuards = new Map([
+  ["register-production-host.yml/verify", registration],
+  ["register-production-host.yml/archive", smokeGate],
+  [
+    "register-production-host.yml/register",
+    smokeGate + " && needs.archive.outputs.archived_digest == needs.verify.outputs.digest",
+  ],
   ["site-merge-gateway.yml/build", siteMerge],
   ["site-merge-gateway.yml/publish", siteMerge],
   ["site-merge-gateway.yml/register", siteMerge + " && inputs.register_orbit"],
@@ -16,7 +28,9 @@ export const workflowGuards = new Map([
   ],
   [
     "archive-gateway-assets.yml/archive",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'",
+    "(github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main') || (" +
+      registration +
+      " && vars.OD_ASSET_ARCHIVE_MODE == 'required')",
   ],
   [
     "build-game-test.yml/build",
@@ -74,22 +88,26 @@ export const workflowGuards = new Map([
   ["production-gateway.yml/publish", productionHost],
   [
     "publish-gateway-image.yml/production",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.production_host && !inputs.compose_motion && !inputs.ogsd_game_host && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.production_host && !inputs.studio_source && !inputs.compose_motion && !inputs.ogsd_game_host && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test",
+  ],
+  [
+    "publish-gateway-image.yml/production-studio",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.studio_source && inputs.studio_source == github.sha && !inputs.production_host && !inputs.compose_motion && !inputs.ogsd_game_host && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test",
   ],
   ["ogsd-gateway.yml/build", ogsd],
   ["ogsd-gateway.yml/publish", ogsd],
   ["ogsd-gateway.yml/archive", "needs.publish.outputs.digest != '' && " + ogsd],
   [
     "publish-gateway-image.yml/ogsd",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ogsd_game_host && inputs.compose_motion && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test && !inputs.production_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ogsd_game_host && inputs.compose_motion && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test && !inputs.production_host && !inputs.studio_source && vars.OD_ASSET_ARCHIVE_MODE == 'required'",
   ],
   [
     "publish-gateway-image.yml/release",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test && !inputs.ogsd_game_host && !inputs.production_host))",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test && !inputs.ogsd_game_host && !inputs.production_host && !inputs.studio_source))",
   ],
   [
     "publish-gateway-image.yml/archive-bootstrap",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && !inputs.ogsd_game_host && !inputs.production_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && !inputs.ogsd_game_host && !inputs.production_host && !inputs.studio_source && vars.OD_ASSET_ARCHIVE_MODE == 'required'",
   ],
   [
     "publish-gateway-image.yml/register-bootstrap",

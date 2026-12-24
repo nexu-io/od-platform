@@ -59,9 +59,12 @@ async function fixture(root: string, defect?: BaselineDefect) {
     Object.assign(exports, { "./package.json": "./package.json" });
     if (name === "contracts") {
       Object.assign(exports, {
+        "./rollout": { types: "./dist/rollout.d.ts", default: "./dist/rollout.js" },
         "./schema/product-manifest.v1.json": "./schema/product-manifest.v1.json",
         "./schema/feature-tree.v1.json": "./schema/feature-tree.v1.json",
       });
+      mkdirSync(join(directory, "src/rollout"));
+      writeFileSync(join(directory, "dist/rollout.d.ts"), declaration);
       mkdirSync(join(directory, "schema"));
       cpSync(
         resolve(import.meta.dirname, "../../packages/contracts/schema/feature-tree.v1.json"),
@@ -357,7 +360,7 @@ it.each([
     writeFileSync(snapshot, readFileSync(snapshot, "utf8").replace(before, after).trimEnd() + "\n");
     const result = await check();
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain("API matches the snapshots (5 files).");
+    expect(result.stdout).toContain("API matches the snapshots (6 files).");
     expect(result.stderr).toContain(
       `API published baseline check failed against @opendesignai/${pkg}@0.1.0-alpha.1`,
     );
@@ -412,7 +415,7 @@ it("checks publication and a valid PR base independently", async () => {
   expect(unpublishedRegression.stdout).toContain(
     "API published baseline check: no breaking changes against @opendesignai/shell-sdk@0.1.0-alpha.1.",
   );
-  expect(unpublishedRegression.stdout).toContain("API matches the snapshots (5 files).");
+  expect(unpublishedRegression.stdout).toContain("API matches the snapshots (6 files).");
 
   writeFileSync(current, declaration.replace("required: string;", "required: number;"));
   writeFileSync(
@@ -424,7 +427,7 @@ it("checks publication and a valid PR base independently", async () => {
   const publishedRegression = await check("--base", changedBase);
   expect(publishedRegression.status).toBe(1);
   expect(publishedRegression.stdout).toContain("API base check: no breaking changes against base");
-  expect(publishedRegression.stdout).toContain("API matches the snapshots (5 files).");
+  expect(publishedRegression.stdout).toContain("API matches the snapshots (6 files).");
   expect(publishedRegression.stderr).toContain(
     "API published baseline check failed against @opendesignai/shell-sdk@0.1.0-alpha.1",
   );

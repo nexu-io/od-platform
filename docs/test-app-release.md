@@ -28,7 +28,7 @@ additional App needs its own prefix grants and publisher. For Motion use the
 local Motion and pinned Game rehearsal producers separate.
 
 Dispatch **Build signed fixed Test App** from platform main with `app=game`
-and the reviewed 40-character product commit at the tip of `pilot/mfe`. The
+and the reviewed 40-character SHA at the tip of `nexu-io/opengame` branch `main`. The
 workflow has no deployment or AWS step. It runs `node packages/game/build/install-hosted.mjs`
 and `npm run build:game:hosted` in the product checkout. The product must supply
 `packages/game/dist` with the following contents before the first dispatch.
@@ -92,6 +92,158 @@ assets, absence of the fixture module, a real service response and unchanged
 Motion. To roll back, activate the retained version with the latest generation.
 Check that old lazy imports still work. Restore the fixture configuration before
 returning to a bundled host. See [host rollout and leases](motion-release.md#additional-app-management-localtest).
+
+## Rotate a shared Test gateway without standby
+
+Keep ingress, startup settings, the rendered registry and routing switches
+unchanged. Freeze other writes. Check the [Test switch matrix](production-site-routing.md#rehearsal-on-the-ordinary-test-host)
+on both replicas before choosing the partitions to rotate.
+
+- **Game only (1/0/1)**. Run only the Game commands and checks below.
+  Skip Motion writes and Motion readback. Keep any
+  configured Motion reader in place. Check that `/motion` still goes to
+  the upstream. Its response cannot prove a mounted release. Require Game
+  readback from `/studios/game` on both Pods. Before enabling Motion later,
+  separately verify its pointer and graphs against the serving host.
+- **Both mounted (1/1/1)**. Use the [dual-product registry](#test-motion-archive-rehearsal).
+  The two products have independent transactions. Run every step for both.
+
+Use each mounted product's own signed graphs, archive receipts, store,
+publisher and approval. Never change Pods until **every mounted product**
+passes preflight.
+
+1. Verify image provenance and the archive for both digests. Extract each
+   live Pod's complete `/app/shell` separately as `OLD_A` and `OLD_B`.
+   Extract `NEXT_SHELL` from the target image pinned by digest. Retain a
+   four-line operator receipt for **each** image using its verified build SHA
+   and descriptor from the image. The CLI compares the digest, descriptor
+   SHA-256 and fingerprint at finish. Verify provenance separately.
+
+```bash
+set -euo pipefail
+descriptor="$NEXT_SHELL/.od-motion-host.json"
+printf 'Test gateway %s\nPlatform %s\nHost SHA-256 %s\nHost fingerprint %s\n' \
+  "$TARGET_DIGEST" "$PLATFORM_SHA" "$(sha256sum "$descriptor" | cut -d' ' -f1)" \
+  "$(jq -er .fingerprint "$descriptor")" > "$IMAGE_RECEIPT"
+cli=scripts/releases/motion-release.ts
+common=(--environment test --registry "$REGISTRY" --table refly-test-od-release-pointers --region us-east-1)
+game=("${common[@]}" --app game --game-test-partition game-mount-shared-test --store "$GAME_STORE")
+old=(--host "$OLD_A" --host "$OLD_B")
+routing=()
+site=("${game[@]}")
+```
+
+2. Run each command block under the Game publisher. When Motion is mounted,
+   repeat under its publisher with
+   `site=("${common[@]}" --app motion --motion-test-partition motion-mount-shared-test --store "$MOTION_STORE")`.
+   Record separate generations, selected versions and audit rows. Match
+   both live descriptors to the original receipt and the single approved
+   fingerprint on each pointer. If the target fingerprint is identical,
+   skip pointer writes and still verify both builds and the rollout.
+
+```bash
+node "$cli" status "${site[@]}"
+node "$cli" check-hosts "${site[@]}" "${old[@]}"
+```
+
+3. Read each partition's current generation `G` and determine its anonymous
+   version `CURRENT`. If `OD_ACCOUNT_ROLLOUT=1`, set `routing=(--account-rollout)`
+   for both writes. This affects `--expect` on prepare and finish, and the
+   version checked in the finish readback. It leaves selection unchanged.
+   Apply the first matching rule and confirm the version on both Pods.
+
+   - If `kill` is on, use `emergencyFallback`.
+   - With account rollout enabled, use `candidate` when both `candidate` and
+     `rolloutId` are set, `weight` is 100 and `rules` is empty.
+   - Otherwise use `stable`.
+
+```bash
+node "$cli" prepare-hosts "${site[@]}" "${routing[@]}" "${old[@]}" --next-host "$NEXT_SHELL" \
+  --expect-generation "$G" --expect "$CURRENT" --actor "$OPERATOR" \
+  --reason "$CHANGE" --approval "$PREPARE_APPROVAL"
+node "$cli" status "${site[@]}"
+```
+
+4. Require G+1 and the matching audit row on each mounted key, the same old
+   and new fingerprints, and unchanged stable, candidate, fallback, rollout ID,
+   rules, weight and kill. On each old Pod require fresh anonymous 200 HTML
+   from `/studios/game` and, if mounted, `/motion` with each product's G+1 and version.
+   Check one old and one target shell against **each** pointer before rolling.
+   The [asset check](motion-release.md#rolling-gateways) requires all shared
+   URLs in both local directories. If builds differ, use separate staging
+   copies with missing assets read back from the verified archive. Keep
+   descriptors and existing files intact. Verify archive delivery from both
+   builds independently. Stop on any missing asset, collision or mismatch.
+
+```bash
+node "$cli" check-hosts "${site[@]}" --host "$STAGED_OLD" --host "$STAGED_NEXT"
+```
+
+5. Only after all checks pass, roll the approved digest while keeping
+   a Ready replica in service. Repeat the checks during overlap. Monitor
+   mounted documents, `X-OD-Release` and lazy assets from old tabs. Stop on
+   errors or unexpected versions. Keep both fingerprints through the rollback
+   window. After drain, extract both Ready target shells. Collect separate
+   [readbacks](#game-readback) on the same two Pod UIDs and digest. Use
+   `test#game-mount-shared-test` with `od-game-release` and, if mounted,
+   `test#motion-mount-shared-test` with `od-motion-release` from `/motion`.
+   Recheck each status and use each observed pair generation and receipt.
+
+```bash
+live=(--host "$NEW_A" --host "$NEW_B")
+node "$cli" check-hosts "${site[@]}" "${live[@]}"
+node "$cli" finish-hosts "${site[@]}" "${routing[@]}" "${live[@]}" \
+  --image "$TARGET_DIGEST" --image-receipt "$IMAGE_RECEIPT" --readback "$READBACK" \
+  --expect-generation "$PAIR_GENERATION" --expect "$CURRENT" \
+  --actor "$OPERATOR" --reason "$CHANGE" --approval "$FINISH_APPROVAL"
+node "$cli" status "${site[@]}"
+```
+
+6. Verify G+2 audit entries, only the target fingerprint and fresh
+   per-Pod documents for every mounted product. Retain both builds and asset sets.
+
+**Partial failure and rollback.** On conflict or uncertain outcome reread
+all relevant statuses and audits. If any prepare failed, leave all Pods on
+the original digest. Retry the missing prepare with fresh approval and
+expectations, or finish the prepared key back to the original with its
+receipt and fresh readback. During overlap, keep each pair until the chosen
+digest is fully serving. If any finish already removed the original,
+stay on the target and **prepare the original again on every cleaned key**
+before rolling back. Repeat step 4 for each mounted key in reverse.
+After the restored Pods drain their predecessors, finish each to the original.
+Never replace a host with `activate`, `set-pointer` or a direct write.
+
+For the isolated sm site use a checkout that also carries the sm registry
+and signer support. Use its exact paired registry, `game-mount-sm-28c51f5b`
+and `motion-mount-sm-28c51f5b` in the arguments and readbacks, and the
+matching `--builder` SHA for each product's signed graphs. Main alone does
+not register those partitions. Never substitute the ordinary Test keys.
+
+## Rotate the fixed Test gateway
+
+On `apps-test.powerformer.net` keep Motion bundled. The fixed Game key is
+`test#game-mount-1214`. Use the [shared Test sequence](#rotate-a-shared-test-gateway-without-standby)
+with the actual fixed registry, its Motion service and `om_session` binding.
+Use the Game publisher with the following arguments and collect Game readback
+from `/game/app/`. Check the bundled Motion page, pin and assets on both
+builds. There is no separate Motion pointer to prepare here.
+
+```bash
+site=("${common[@]}" --app game --game-test-partition game-mount-1214 --store "$GAME_STORE")
+routing=()
+```
+
+For a fixed image carrying the Design mount, keep its verified five-line
+`image.txt` with `Design gateway`, `Platform`, `Motion`, `Host SHA-256` and
+`Host fingerprint`. Use it for Game finish as well. The original fixed
+image can use its four-line Test receipt on rollback. Use the checkout
+containing both this change and the Design release support for
+`test#design-mount-fixed-test`. Under the dedicated Design publisher,
+use `--app design --design-test-partition design-mount-fixed-test`, its
+own store, signed frames, distinct fallback and Design readback. When
+both products are mounted, require the same pair and successful checks
+on **both Game and Design** before changing Pods in either direction.
+Keep the Design receipt requirement for Design finish.
 
 ## Rotate an OGSD Game host
 

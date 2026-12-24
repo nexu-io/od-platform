@@ -18,7 +18,7 @@ import { createGateway, type GatewayOptions } from "./app.ts";
 import { readGameSigning } from "./env.ts";
 import { initialPointer } from "./pointers/model.ts";
 import { GAME_TEST_SERVICE } from "./game-mount.ts";
-import { observeRequest } from "./request-observation.ts";
+import { observeRequest, completionLog } from "./request-observation.ts";
 
 // Synthetic Ed25519 seed for unit tests only.
 const key = createPrivateKey({
@@ -99,6 +99,7 @@ beforeEach(() => {
   peer = "10.10.1.10";
   vi.spyOn(Date, "now").mockReturnValue(iat * 1000);
   vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(completionLog, "write").mockImplementation(() => {});
   game.mockReset().mockImplementation(async () => Response.json({ ok: true }));
   motion.mockReset().mockImplementation(async () => Response.json(me));
 });
@@ -602,7 +603,10 @@ it("does not log credentials, identifiers, query values or body data", async () 
       })
     ).status,
   ).toBe(200);
-  const logs = JSON.stringify(vi.mocked(console.log).mock.calls);
+  const logs = JSON.stringify([
+    vi.mocked(console.log).mock.calls,
+    vi.mocked(completionLog.write).mock.calls,
+  ]);
   expect(logs).toContain(response.headers["x-od-request-id"]);
   expect(logs).not.toMatch(
     /privateGame|privateTitle|ebefbc63|om_session|fixture|workspace1|app1|eyJ/u,
@@ -722,7 +726,7 @@ it("retains the upstream HTTP status on invalid JSON and UTF-8", async () => {
         new Response(malformed, { status, headers: { "content-type": "application/json" } }),
       );
       expect((await call("/games/g1")).status).toBe(502);
-      const event = JSON.parse(String(vi.mocked(console.log).mock.calls.at(-1)?.[0]));
+      const event = JSON.parse(String(vi.mocked(completionLog.write).mock.calls.at(-1)?.[0]));
       expect(event).toMatchObject({ status: 502, upstream_status: status });
     }
   }

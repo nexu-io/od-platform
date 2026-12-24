@@ -4,20 +4,24 @@ The gateway loads the product registry at startup, publishes its public fields a
 `/__od/registry` and forwards product requests. Set `OD_SHELL_DIR` to also serve the built shell
 from the same origin. Local development uses Vite's proxy with `OD_SHELL_DIR` unset.
 
-| Environment variable       | Default                                                                            | Purpose                                                                                                                                                              |
-| -------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                     | `8787`                                                                             | HTTP listener port, an integer from 1 to 65535.                                                                                                                      |
-| `OD_REGISTRY_PATH`         | Repository `registry/products.json`, or `/app/registry/products.json` in the image | Registry file. The image includes an empty product registry for smoke tests.                                                                                         |
-| `OD_DEPLOYMENT_ENV`        | Unset                                                                              | Only `test` and `gr-a` can admit configured PR preview routes. Unknown or missing values disable preview.                                                            |
-| `OD_PROD_HTTP_OBSERVATION` | Unset (off)                                                                        | Only `1` in `prod` enables [identity-free HTTP observation](../../deploy/README.md#gateway-http-observation). Fixed Test already observes requests.                  |
-| `OD_METRICS_PORT`          | Unset (off)                                                                        | Decimal port distinct from `PORT` for the observer's independent metrics listener. Production binds only to IPv4 loopback.                                           |
-| `OD_PR_PREVIEW_CONFIG`     | Unset (off)                                                                        | Test/gr-a only: path to the reviewed preview service configuration. Ignored elsewhere.                                                                               |
-| `OD_PR_PREVIEW_ROLE_ARN`   | Unset                                                                              | Dedicated preview S3 IRSA role, distinct from the stable archive and pointer reader roles. Required for a configured S3 preview store.                               |
-| `OD_SHELL_DIR`             | Unset, or `/app/shell` in the image                                                | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                                              |
-| `OD_PRECONNECT_ORIGINS`    | Unset                                                                              | Comma-separated HTTPS origins to advertise in `Link` preconnect headers.                                                                                             |
-| `OD_ORIGIN_AGENT_CLUSTER`  | Unset                                                                              | Set to `1` to send `Origin-Agent-Cluster: ?1`. All other values leave the header disabled.                                                                           |
-| `OD_SHUTDOWN_DELAY_MS`     | `0`                                                                                | Non-negative integer milliseconds to keep serving after readiness fails on SIGTERM. Zero closes the listener immediately.                                            |
-| `OD_SHUTDOWN_TIMEOUT_MS`   | `25000`                                                                            | Maximum drain duration in milliseconds. The default leaves five seconds within a 30-second container termination grace period. Set it below the actual grace period. |
+| Environment variable            | Default                                                                                | Purpose                                                                                                                                             |
+| ------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                          | `8787`                                                                                 | HTTP listener port, an integer from 1 to 65535.                                                                                                     |
+| `OD_REGISTRY_PATH`              | Repository `registry/products.json`, or `/app/registry/products.json` in the image     | Registry file. The image includes an empty product registry for smoke tests.                                                                        |
+| `OD_DEPLOYMENT_ENV`             | Unset                                                                                  | Only `test` and `gr-a` can admit configured PR preview routes. Unknown or missing values disable preview.                                           |
+| `OD_PROD_HTTP_OBSERVATION`      | Unset (off)                                                                            | Only `1` in `prod` enables [identity-free HTTP observation](../../deploy/README.md#gateway-http-observation). Fixed Test already observes requests. |
+| `OD_METRICS_PORT`               | Unset (off)                                                                            | Decimal port distinct from `PORT` for the observer's independent metrics listener. Production defaults to IPv4 loopback.                            |
+| `OD_PROD_OPS_POD_IP`            | Unset                                                                                  | Production only. A non-wildcard IPv4 Pod address selects the ops-only listener.                                                                     |
+| `OD_PR_PREVIEW_CONFIG`          | Unset (off)                                                                            | Test/gr-a only: path to the reviewed preview service configuration. Ignored elsewhere.                                                              |
+| `OD_PR_PREVIEW_ROLE_ARN`        | Unset                                                                                  | Dedicated preview S3 IRSA role, distinct from the stable archive and pointer reader roles. Required for a configured S3 preview store.              |
+| `OD_SHELL_DIR`                  | Unset, or `/app/shell` in the image                                                    | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                             |
+| `OD_PRECONNECT_ORIGINS`         | Unset                                                                                  | Comma-separated HTTPS origins to advertise in `Link` preconnect headers.                                                                            |
+| `OD_ORIGIN_AGENT_CLUSTER`       | Unset                                                                                  | Set to `1` to send `Origin-Agent-Cluster: ?1`. All other values leave the header disabled.                                                          |
+| `OD_HTTP_KEEP_ALIVE_TIMEOUT_MS` | `3660000`                                                                              | Idle HTTP connection lifetime in milliseconds. Must exceed the 3600000 ms ALB timeout and leave 10000 ms below the Node timer limit.                |
+| `OD_HTTP_HEADERS_TIMEOUT_MS`    | Keep-alive plus `10000`                                                                | Time to receive headers in milliseconds. Must exceed the keep-alive timeout.                                                                        |
+| `OD_HTTP_REQUEST_TIMEOUT_MS`    | `0`                                                                                    | Total time to receive a request in milliseconds. Zero allows long uploads. A positive limit must cover the header timeout.                          |
+| `OD_SHUTDOWN_DELAY_MS`          | `10000` only with full-site forwarding and both shutdown variables unset, else `0`     | Non-negative integer milliseconds to keep serving after readiness fails on SIGTERM. Zero closes the listener immediately.                           |
+| `OD_SHUTDOWN_TIMEOUT_MS`        | `60000` only with full-site forwarding and both shutdown variables unset, else `25000` | Maximum drain duration in milliseconds. Set it below the actual grace period.                                                                       |
 
 For example, set `OD_PRECONNECT_ORIGINS=https://assets.example.com,https://preview.example.com`.
 Use HTTPS origins with an optional port and trailing slash. The gateway trims whitespace
@@ -92,17 +96,62 @@ allows in-flight responses to finish for up to `OD_SHUTDOWN_TIMEOUT_MS`. Repeate
 signals leave both deadlines intact. At expiry it closes remaining connections,
 including SSE, downloads and upgraded sockets. Clients may need to reconnect.
 
-A positive delay requires delay plus timeout at most 85000 ms. The gateway chart
-allows 105 seconds including 15 seconds for preStop and at least 5 seconds for exit.
-For example, a 10-second delay and 60-second drain leave 20 seconds for exit.
-Check the actual termination grace period and load balancer deregistration settings
-before enabling the delay. With zero delay the existing timeout range is unchanged.
-The default 25-second drain fits a 30-second grace period without preStop.
+With `OD_PROD_FULL_SITE=1` on Test or production and neither shutdown variable set,
+the chart's 15-second preStop keeps the listener open while target removal begins.
+After SIGTERM the gateway serves for another 10 seconds, then closes idle connections
+and drains active requests for up to 60 seconds. This leaves 20 seconds for exit
+within the chart's 105-second grace period. Setting either shutdown variable keeps
+the original defaults for the other (zero delay or 25-second drain). A positive
+delay requires delay plus timeout at most 85000 ms.
+
+The listener outlives the Test and production ALBs' 3600-second idle timeout.
+Update its timeout first if that limit increases. For HTTP(S) forwards to Game,
+the gateway retires free upstream sockets after at most three seconds, ahead of
+Game's five-second idle timeout even when a proxy omits the Keep-Alive hint.
+Ordinary pooled requests get ten seconds for DNS and connection setup. The
+three-second free socket limit applies after a request completes.
+Active Game requests and upgraded sockets retain their one-hour inactivity limit.
+
+For bodyless GET and HEAD navigations accepting HTML with `Sec-Fetch-Dest: document`
+and `Sec-Fetch-Mode: navigate`, each attempt allows two seconds to connect. A
+connection timeout returns 504. Only a reused socket that resets, breaks during
+a write, or closes before response headers triggers one immediate retry on a
+fresh connection. A transport failure on the retry returns 502. HTTP error
+responses pass through. Slow headers never trigger a retry. Active requests keep
+the same one-hour inactivity limit on both fresh and reused connections.
+There is no total elapsed-time limit. A silent reused connection can wait for
+the client to give up or the inactivity timeout to fire, even if a fresh socket
+would work. This avoids duplicating slow upstream work.
+The navigation policy excludes event streams, WebSocket upgrades, range requests,
+API paths, export and download paths, ZIP files and requests with `download` or
+`raw` query keys. Firefox can send
+the same navigation headers for download links. The `game_document_interrupted`
+warning records the reason, socket, phase and retry decision. Completion logs
+describe the final attempt and include total elapsed time across both attempts.
+
+When metrics are enabled, `od_game_document_slow_headers_total` counts each
+navigation attempt still waiting for headers five seconds after sending the
+request, split by `upstream_socket` (`new` or `reused`). This measurement does
+not terminate or resend requests. `od_game_document_retry_delay_seconds`
+records the time from the start of forwarding to the actual retry in the
+gateway's duration histogram buckets.
 
 ### Game full-site forwarding diagnostics
 
-On full-site forwards, `http_request_completed` and the fallback `game_forward` log
-the request start and end (`request_started_at`, `timestamp`) and these additional fields.
+The gateway adds a fresh `X-OD-Request-Id` to each full-site response, including
+local errors and WebSocket handshakes. A downstream cache may replay a stored ID.
+
+With HTTP observation enabled, search for that value in `request_id` on
+`http_request_completed`. Use `game_forward` for upgrades and errors rejected
+before the HTTP listener runs. For time-based searches use `request_started_at`
+and `timestamp`. The gateway checks the format of `cf_ray` and the Root and Self
+identifiers in `alb_trace`. Clients may supply these headers. Use them as hints
+only (`edge_ids_verified: false`). A parser rejection such as 431 can lack both.
+
+Production requires `OD_PROD_HTTP_OBSERVATION=1` for these diagnostics. With the
+switch off, forwards retain their original `game_forward` fields and interruption
+warnings. There are no new early rejection logs, request IDs in logs, edge
+identifiers, upstream retry or duration fields, or drop summaries.
 
 - `termination_reason` records the first observed interruption. Values are
   `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
@@ -114,30 +163,28 @@ the request start and end (`request_started_at`, `timestamp`) and these addition
   `new` or `reused` according to the Node HTTP client.
 - `upstream_header_wait_ms` runs from connection and request flush (whichever is
   later) until headers or interruption. It is null if this wait never began.
+- `upstream_status` is the final HTTP status from Game or null if no reply arrived.
+  `upstream_duration_ms` measures time across attempts until headers or failure.
+  `upstream_retried` indicates whether another attempt started. `duration_ms`
+  includes response streaming.
 
 Use these fields together. A null `upstream_status` and the legacy `error_origin`
 alone cannot identify which peer closed first. Upgrade logging covers the handshake
-only. No request data or error text is added to the events or metric labels.
+only.
 
-### Game full-site forwarding diagnostics
+With observation disabled, the gateway keeps writing every original forward log
+through `console.log` even under backpressure. A stalled reader can still cause
+unbounded accumulation in that mode.
 
-On full-site forwards, `http_request_completed` and the fallback `game_forward` log
-the request start and end (`request_started_at`, `timestamp`) and these additional fields.
-
-- `termination_reason` records the first observed interruption. Values are
-  `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
-  or TLS establishment), `upstream_error` (after connection), `drain_timeout` (forced
-  shutdown) or null. A completed 502 can still indicate an upstream failure.
-  Forced shutdown also marks other unfinished HTTP completion events.
-- `upstream_phase` records `connecting`, `sending_request`, `waiting_headers` or
-  `headers_received` at interruption or completion. `upstream_socket` is `unassigned`,
-  `new` or `reused` according to the Node HTTP client.
-- `upstream_header_wait_ms` runs from connection and request flush (whichever is
-  later) until headers or interruption. It is null if this wait never began.
-
-Use these fields together. A null `upstream_status` and the legacy `error_origin`
-alone cannot identify which peer closed first. Upgrade logging covers the handshake
-only. No request data or error text is added to the events or metric labels.
+With observation enabled, the gateway stops submitting completion lines when
+stdout signals backpressure and resumes on drain. It drops subsequent ordinary
+completions and reserves 64 KiB for errors, interruptions and retries, counting
+UTF-8 bytes including newlines.
+Requests do not wait for drain. The metrics endpoint reports stdout plus reserved
+bytes in `od_http_completion_log_queue_bytes` and cumulative drops by priority in
+`od_http_completion_log_dropped_total`. When observation is enabled, a
+`completion_logs_dropped` event summarizes losses after each recovery. Metrics
+and summaries omit request identifiers.
 
 ### Legacy Motion API
 
