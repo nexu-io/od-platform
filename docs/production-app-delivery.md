@@ -250,6 +250,13 @@ before another promotion. Existing documents keep their immutable URLs.
 A reduction takes effect as each gateway refreshes its leased pointer.
 This path schedules no changes and does not enable [guard](release-guard.md) enforcement.
 
+### Per-operation exception for long prompts
+
+The [long-prompt flow](rollout.md) groups each click by its operation ID. It can enter
+the 20% cohort without statistics consent. Analytics still requires consent. With DNT
+or GPC the caller omits the group ID. Explicit lists still apply, and full rollout
+allows entry. Gateway account routing below is unchanged.
+
 ### Audience and launch prerequisite
 
 At zero or on kill, serve stable. At 100 without kill, retain unconditional
