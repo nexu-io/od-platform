@@ -1,3 +1,4 @@
+import { privilegeHeader } from "./desktop-privilege.ts";
 import { rejectionRequestId } from "./request-observation.ts";
 import { siteRejectionLogger } from "./site-rejection.ts";
 import { accountRollout } from "./account-rollout.ts";
@@ -126,6 +127,7 @@ export function productionRequestListener(
     const url = new URL(c.req.url);
     if (url.pathname !== incoming.url?.split("?", 1)[0]) return c.body(null, 400);
     let request = c.req.raw;
+    if (site.desktop) request.headers.delete(privilegeHeader);
     if (route === "game-shell") {
       const local = url.pathname.slice(productionGameShell.length);
       if (
@@ -139,6 +141,8 @@ export function productionRequestListener(
     }
     return client.run(ip, async () => {
       const response = await handler.fetch(request, c.env);
+      if (site.desktop && response.headers.has(privilegeHeader))
+        response.headers.delete(privilegeHeader);
       if (route === "game-document") response.headers.append("Vary", "Accept");
       return response;
     });

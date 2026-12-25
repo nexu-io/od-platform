@@ -63,6 +63,31 @@ redirects, cache hits and edge errors. Check there for exactly one header and re
 stronger existing policies. Removing a host stops the rollout but cannot clear
 an HSTS policy already cached by clients.
 
+### Desktop editor documents
+
+The platform team owns the persistent startup switch `OD_DESKTOP_PRIVILEGE`.
+Absent or `0` leaves forwarding unchanged, including any untrusted headers.
+Disable desktop acceptance before rolling back the gateway. Only a production
+full-site listener accepts `1`. It requires `OD_DESKTOP_WORK_PAGES`, a comma-separated
+list of exact `https://apps.open-design.ai/editor/<id>=<sha256>` entries on Apps
+or `https://open-design.ai/studio/editor/<id>=<sha256>` entries on Studio.
+Use ASCII letters, digits, hyphens and underscores for IDs and lowercase hex for
+the reviewed template's byte digest. There are no default pages.
+
+When enabled the listener strips incoming and upstream `X-OD-Desktop-Privilege`.
+Only top-level GET navigations to a listed page can receive `studio-v1`.
+The gateway requests identity encoding and verifies the complete 200 HTML body
+before writing headers. Only fixed-length, unencoded templates up to 1 MiB
+qualify. Dynamic or changed bodies fail closed. Marked responses use `no-store`
+without validators or CDN cache overrides.
+
+Keep acceptance off until the outer edge and Studio Router enforce the same
+boundary, stale caches are excluded, and the editor isolates user content.
+A service worker can create a response without contacting this gateway. The
+desktop host must reject controlled or synthetic documents, unverifiable
+provenance, fragments and in-page mode changes. Require independent signed
+policy and session checks. This header cannot establish task completion.
+
 ## Routing and cache behavior
 
 | Request                                                                                         | Result                                                                                                                                          |

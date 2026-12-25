@@ -1,3 +1,4 @@
+import { desktopPages } from "./desktop-privilege.ts";
 import { readServiceUpstreams } from "./service-upstreams.ts";
 import fixedTest from "../../../registry/fixed-test-site.json" with { type: "json" };
 import { sameSiteRouter } from "./studio-passthrough.ts";
@@ -723,6 +724,7 @@ export function readProductionSite() {
   const studio = studioGateway ? sameSiteRouter(process.env) : undefined;
   const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
     process.env;
+  const desktop = desktopPages(process.env, studio?.publicOrigin);
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
   const upstreams = readServiceUpstreams(env);
@@ -782,11 +784,8 @@ export function readProductionSite() {
     throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
   const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
-    ...(!test &&
-      motion &&
-      media?.every(isMotionMediaOrigin) && {
-        motionMediaOrigins: media,
-      }),
+    ...(!test && motion && media?.every(isMotionMediaOrigin) && { motionMediaOrigins: media }),
+    ...(desktop && { desktop }),
     ...(studio && { studio }),
     ...(test && { test: true as const, testOrigin: "https://" + testHost }),
     ...(upstreams && { upstreams }),

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -501,4 +501,39 @@ it("preserves Studio rejection responses if warnings fail", async () => {
     expect(reply.headers["x-od-request-id"]).toEqual(expect.any(String));
   }
   expect(warn).toHaveBeenCalledTimes(3);
+});
+
+it("requires Router verification and a site-specific desktop editor pin", async () => {
+  const path = "/studio/editor/p1";
+  const body = "<html>studio</html>";
+  const pin = createHash("sha256").update(body).digest("hex");
+  const name = "x-od-desktop-privilege";
+  vi.stubEnv("OD_DESKTOP_PRIVILEGE", "1");
+  vi.stubEnv("OD_DESKTOP_WORK_PAGES", "https://apps.open-design.ai/editor/p1=" + pin);
+  expect(readProductionSite).toThrow("OD_DESKTOP_WORK_PAGES");
+  vi.stubEnv("OD_DESKTOP_WORK_PAGES", studioSite.publicOrigin + path + "=" + pin);
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (req, res) => {
+      res
+        .writeHead(200, {
+          "content-type": "text/html",
+          "content-length": String(body.length),
+          [name]: req.headers[name] ?? "fake",
+        })
+        .end(body);
+    },
+    studioSite.proxyChain,
+  );
+  const nav = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", [name]: "fake" };
+  const unsigned = await site.read(path, nav);
+  expect(unsigned.status).toBe(403);
+  expect(unsigned.headers[name]).toBeUndefined();
+  const result = await site.read(path, { ...signed(path), ...nav });
+  expect(result.headers[name]).toBe("studio-v1");
+  expect(result.body).toBe(body);
+  for (const target of ["/studio/", path + "?share=1", "/studio/auth/session"]) {
+    expect((await site.read(target, { ...signed(target), ...nav })).headers[name]).toBeUndefined();
+  }
 });
