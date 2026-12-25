@@ -503,13 +503,13 @@ it("preserves Studio rejection responses if warnings fail", async () => {
   expect(warn).toHaveBeenCalledTimes(3);
 });
 
-it("requires Router verification and a site-specific desktop editor pin", async () => {
-  const path = "/studio/editor/p1";
+it("requires Router verification and a site-specific desktop media pin", async () => {
+  const path = "/studio/media";
   const body = "<html>studio</html>";
   const pin = createHash("sha256").update(body).digest("hex");
   const name = "x-od-desktop-privilege";
   vi.stubEnv("OD_DESKTOP_PRIVILEGE", "1");
-  vi.stubEnv("OD_DESKTOP_WORK_PAGES", "https://apps.open-design.ai/editor/p1=" + pin);
+  vi.stubEnv("OD_DESKTOP_WORK_PAGES", "https://apps.open-design.ai/media=" + pin);
   expect(readProductionSite).toThrow("OD_DESKTOP_WORK_PAGES");
   vi.stubEnv("OD_DESKTOP_WORK_PAGES", studioSite.publicOrigin + path + "=" + pin);
   using site = await productionFixture(
@@ -520,20 +520,27 @@ it("requires Router verification and a site-specific desktop editor pin", async 
         .writeHead(200, {
           "content-type": "text/html",
           "content-length": String(body.length),
-          [name]: req.headers[name] ?? "fake",
+          ...(req.headers[name] && { [name]: req.headers[name] }),
         })
         .end(body);
     },
     studioSite.proxyChain,
   );
-  const nav = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", [name]: "fake" };
+  const nav = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
   const unsigned = await site.read(path, nav);
   expect(unsigned.status).toBe(403);
   expect(unsigned.headers[name]).toBeUndefined();
+  const spoof = await site.read(path, { ...signed(path), ...nav, [name]: "studio-v1" });
+  expect(spoof.headers[name]).toBeUndefined();
   const result = await site.read(path, { ...signed(path), ...nav });
   expect(result.headers[name]).toBe("studio-v1");
   expect(result.body).toBe(body);
-  for (const target of ["/studio/", path + "?share=1", "/studio/auth/session"]) {
+  for (const target of [
+    "/studio/",
+    "/studio/editor/p1",
+    path + "?share=1",
+    "/studio/auth/session",
+  ]) {
     expect((await site.read(target, { ...signed(target), ...nav })).headers[name]).toBeUndefined();
   }
 });

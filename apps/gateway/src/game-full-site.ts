@@ -543,10 +543,10 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     const streaming = passthrough || !!service;
     const navigation = !service && !head && documentNavigation(request, origin, !!studio);
     const headers = gameHeaders(request, origin, !!head, ip, streaming, studio);
+    const trusted = !!studio || resolved.cloudflareClient !== undefined;
     const digest =
-      navigation && production?.desktop ? desktopTemplate(request, production.desktop) : undefined;
-    if (production?.desktop) delete headers[privilegeHeader];
-    if (digest) headers["accept-encoding"] = "identity";
+      production?.desktop &&
+      desktopTemplate(request, headers, production.desktop, navigation && trusted);
     if (service) {
       response.setHeader("Cache-Control", "no-store");
       headers["x-od-request-id"] = log.requestId;

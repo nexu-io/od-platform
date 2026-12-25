@@ -1,22 +1,33 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
-import { productionFixture } from "../../../scripts/lib/production-site-fixture.ts";
+import {
+  client,
+  productionFixture,
+  studioSite,
+} from "../../../scripts/lib/production-site-fixture.ts";
 import { productionOrigin } from "../../../registry/production-site.ts";
 import { desktopPages } from "./desktop-privilege.ts";
 
-const path = "/editor/abc-123";
+const path = "/media";
 const body = "<html>workspace</html>";
 const digest = createHash("sha256").update(body).digest("hex");
 const page = productionOrigin + path + "=" + digest;
 const name = "x-od-desktop-privilege";
 const flags = { forward: true, motion: false, game: false };
-const navigation = { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
+const edge = { "x-forwarded-for": client + ", 172.64.32.10", "cf-connecting-ip": client };
+const navigation = { ...edge, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
 const html = { "content-type": "text/html; charset=utf-8", "content-length": String(body.length) };
-const forged = { [name]: ["first", "second, studio-v1"] };
+function relay(handler: Parameters<typeof productionFixture>[2]) {
+  return productionFixture(flags, undefined, handler, studioSite.proxyChain);
+}
 
 afterEach(() => vi.unstubAllEnvs());
+
+function serve(_: IncomingMessage, res: ServerResponse) {
+  res.writeHead(200, html).end(body);
+}
 
 function enable() {
   vi.stubEnv("OD_DESKTOP_PRIVILEGE", "1");
@@ -26,7 +37,7 @@ function enable() {
 it.each([undefined, "0"])("preserves existing passthrough when disabled (%s)", async (value) => {
   vi.stubEnv("OD_DESKTOP_PRIVILEGE", value);
   vi.stubEnv("OD_DESKTOP_WORK_PAGES", "invalid");
-  using site = await productionFixture(flags, undefined, (req, res) => {
+  using site = await relay((req, res) => {
     res
       .writeHead(200, {
         ...html,
@@ -45,32 +56,32 @@ it.each([undefined, "0"])("preserves existing passthrough when disabled (%s)", a
   });
 });
 
-it("removes duplicate request and response fields and prevents cache reuse", async () => {
+it("issues one fresh marker only after matching the complete pinned document", async () => {
   enable();
-  const seen: string[][] = [];
-  using site = await productionFixture(flags, undefined, (req, res) => {
-    seen.push(req.headersDistinct[name] ?? []);
+  const seen: IncomingMessage["headers"][] = [];
+  using site = await relay((req, res) => {
+    seen.push(req.headers);
     res
       .writeHead(200, {
         ...html,
-        ...forged,
-        "X-OD-Desktop-Privilege": "third",
         "cache-control": "public",
         "cdn-cache-control": "public",
         "cloudflare-cdn-cache-control": "public",
         "surrogate-control": "max-age=60",
         etag: "old",
+        expires: "tomorrow",
         "last-modified": "old",
       })
       .end(body);
   });
   const req = site.start(path, navigation);
-  req.setHeader("X-OD-Desktop-Privilege", ["one", "two, three"]);
   const received = once(req, "response");
   req.end();
   const [reply] = (await received) as [IncomingMessage];
   reply.resume();
-  expect(seen).toEqual([[]]);
+  expect(seen).toMatchObject([
+    { "accept-encoding": "identity", "cache-control": "no-cache, no-store" },
+  ]);
   expect(reply.headersDistinct[name]).toEqual(["studio-v1"]);
   expect(reply.headers["cache-control"]).toBe("no-store");
   for (const key of [
@@ -79,16 +90,65 @@ it("removes duplicate request and response fields and prevents cache reuse", asy
     "surrogate-control",
     "etag",
     "last-modified",
+    "expires",
   ])
     expect(reply.headers[key]).toBeUndefined();
-  expect((await site.read(path)).headers[name]).toBeUndefined();
+  expect((await site.read(path, edge)).headers[name]).toBeUndefined();
 });
 
-it("withholds privilege outside an exact editor navigation", async () => {
+it.each([name, "accept", "sec-fetch-mode", "sec-fetch-dest"])(
+  "rejects duplicate %s request fields",
+  async (field) => {
+    enable();
+    const seen: string[][] = [];
+    using site = await relay((req, res) => {
+      seen.push(req.headersDistinct[name] ?? []);
+      res.writeHead(200, html).end(body);
+    });
+    const req = site.start(path, navigation);
+    const value = String(req.getHeader(field) ?? "studio-v1");
+    req.setHeader(field, [value, value]);
+    const received = once(req, "response");
+    req.end();
+    const [reply] = (await received) as [IncomingMessage];
+    reply.resume();
+    expect(seen).toEqual([[]]);
+    expect(reply.headersDistinct[name]).toBeUndefined();
+  },
+);
+
+it.each([
+  { [name]: "studio-v1" },
+  { [name]: ["first", "second, studio-v1"], "X-OD-Desktop-Privilege": "third" },
+  { age: "0" },
+  { "cache-status": "proxy; hit" },
+  { "cf-cache-status": "HIT" },
+  { "x-cache": "HIT" },
+  { "x-cache-hits": "1" },
+  { warning: "110 proxy stale" },
+])("withholds a marker on ambiguous provenance %j", async (extra) => {
   enable();
-  using site = await productionFixture(flags, undefined, (_, res) =>
-    res.writeHead(200, { ...html, ...forged }).end(body),
-  );
+  using site = await relay((_, res) => res.writeHead(200, { ...html, ...extra }).end(body));
+  const reply = await site.read(path, navigation);
+  expect(reply.body).toBe(body);
+  expect(reply.headers[name]).toBeUndefined();
+});
+
+it("does not promote an edge fallback or a direct relay", async () => {
+  enable();
+  using site = await relay(serve);
+  const fallback = await site.read(path, { ...navigation, "cf-connecting-ip": "192.0.2.2" });
+  expect(fallback.status).toBe(200);
+  expect(fallback.headers[name]).toBeUndefined();
+  using direct = await productionFixture(flags, undefined, serve);
+  expect(
+    (await direct.read(path, { ...navigation, "x-forwarded-for": client })).headers[name],
+  ).toBeUndefined();
+});
+
+it("withholds privilege outside an exact media navigation", async () => {
+  enable();
+  using site = await relay((_, res) => res.writeHead(200, html).end(body));
   for (const url of [
     "/",
     "/login",
@@ -103,11 +163,18 @@ it("withholds privilege outside an exact editor navigation", async () => {
     path + "?share=1",
     path + "?",
     path + "#preview",
-    "/editor/%61bc-123",
+    "/%6dedia",
+    "/studio/media",
   ]) {
     expect((await site.read(url, navigation)).headers[name]).toBeUndefined();
   }
   for (const [key, value] of [
+    [name, "studio-v1"],
+    [name, "studio-v1, studio-v1"],
+    ["if-none-match", "*"],
+    ["if-modified-since", "old"],
+    ["if-range", "old"],
+    ["cache-control", "only-if-cached"],
     ["sec-fetch-dest", "iframe"],
     ["sec-fetch-dest", "script"],
     ["sec-fetch-mode", "cors"],
@@ -128,12 +195,10 @@ it("rejects redirects, errors, ambiguous HTML, downloads and unpinned bodies", a
   let status = 200;
   let extra: Record<string, string | string[]> = {};
   let content = body;
-  using site = await productionFixture(flags, undefined, (_, res) =>
-    res.writeHead(status, { ...html, ...forged, ...extra }).end(content),
-  );
+  using site = await relay((_, res) => res.writeHead(status, { ...html, ...extra }).end(content));
   const check = async () =>
     expect((await site.read(path, navigation)).headers[name]).toBeUndefined();
-  for (status of [206, 301, 302, 307, 308, 401, 404, 500]) await check();
+  for (status of [206, 301, 302, 303, 304, 307, 308, 401, 404, 500]) await check();
   status = 200;
   for (extra of [
     { "content-type": "application/json" },
@@ -165,6 +230,8 @@ it("rejects invalid switches, hosts, paths and pins", () => {
     page + "=",
     page.slice(0, -1),
     page.replace(path, "/login"),
+    page.replace(path, "/editor/p1"),
+    page.replace(path, "/studio/media"),
     page.replace(path, path + "?share"),
     page.replace(path, path + "#preview"),
     page.replace(productionOrigin, "https://other.test"),
@@ -175,6 +242,8 @@ it("rejects invalid switches, hosts, paths and pins", () => {
   for (const change of [
     { OD_DESKTOP_PRIVILEGE: "true" },
     { OD_PROD_FULL_SITE: "0" },
+    { OD_PROD_GAME_MOUNT: "1" },
+    { OD_PROD_MOTION_MOUNT: "1" },
     { OD_DEPLOYMENT_ENV: "test" },
   ])
     expect(() => desktopPages({ ...env, ...change })).toThrow("OD_DESKTOP_PRIVILEGE");
@@ -190,9 +259,8 @@ it.each([
     "OD_DESKTOP_WORK_PAGES",
     productionOrigin + path + "=" + createHash("sha256").update(content).digest("hex"),
   );
-  using site = await productionFixture(flags, undefined, (_, res) => {
+  using site = await relay((_, res) => {
     res.setHeader("content-type", "text/html");
-    res.setHeader(name, "studio-v1");
     if (kind === "chunked") res.write(content);
     else res.setHeader("content-length", content.length);
     res.end(kind === "chunked" ? undefined : content);
@@ -204,7 +272,7 @@ it.each([
 
 it("strips both sides of a WebSocket upgrade", async () => {
   enable();
-  using site = await productionFixture(flags);
+  using site = await relay(undefined);
   const seen: string[][] = [];
   site.upstreamServer.on("upgrade", (incoming, socket) => {
     seen.push(incoming.headersDistinct[name] ?? []);
