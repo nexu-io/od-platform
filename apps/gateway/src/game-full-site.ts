@@ -1,3 +1,4 @@
+import { desktopTemplate, privilegeHeader, sendDesktopPage } from "./desktop-privilege.ts";
 import {
   siteMount,
   serviceRoute,
@@ -372,6 +373,7 @@ function pipeGameResponse(
   passthrough: boolean,
   studio: ProductionSite["studio"],
   api: boolean,
+  digest?: string,
 ) {
   const status = incoming.statusCode ?? 502;
   const headers = endToEnd(incoming, isolate);
@@ -386,6 +388,7 @@ function pipeGameResponse(
     if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
       headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
   }
+  if (digest && sendDesktopPage(incoming, response, headers, digest)) return;
   response.writeHead(status, headers);
   response.flushHeaders();
   incoming.pipe(response);
@@ -540,6 +543,10 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     const streaming = passthrough || !!service;
     const navigation = !service && !head && documentNavigation(request, origin, !!studio);
     const headers = gameHeaders(request, origin, !!head, ip, streaming, studio);
+    const trusted = !!studio || resolved.cloudflareClient !== undefined;
+    const digest =
+      production?.desktop &&
+      desktopTemplate(request, headers, production.desktop, navigation && trusted);
     if (service) {
       response.setHeader("Cache-Control", "no-store");
       headers["x-od-request-id"] = log.requestId;
@@ -690,7 +697,8 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       observation.headers();
       noteGameForward(response, reply, observation, product);
       response.sendDate = false;
-      pipeGameResponse(incoming, response, isolate, streaming, studio, !!service);
+      if (production?.desktop) delete incoming.headersDistinct[privilegeHeader];
+      pipeGameResponse(incoming, response, isolate, streaming, studio, !!service, digest);
     }
     if (head) {
       const disconnect = () => client.destroy();
@@ -708,6 +716,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
         observation.headers();
         response.detachSocket(client);
         record();
+        if (production?.desktop) delete incoming.headersDistinct[privilegeHeader];
         tunnel(client, head, peer, incoming, data, isolate, log.requestId, studio, !!service);
       });
       outbound.end();

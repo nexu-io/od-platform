@@ -63,6 +63,109 @@ redirects, cache hits and edge errors. Check there for exactly one header and re
 stronger existing policies. Removing a host stops the rollout but cannot clear
 an HSTS policy already cached by clients.
 
+### Desktop work pages
+
+Keep both sites off until the gateway, OpenGame and
+[OpenDesign desktop](https://github.com/nexu-io/open-design/pull/10173)
+agree on the routes below and each public exit has been verified separately.
+
+| Listener | Exact public homepage            | Required request path                                                                                                                                               |
+| -------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Apps     | `https://apps.open-design.ai/`   | Cloudflare → public ALB → Apps full-site gateway → OpenGame. Require the trusted two-hop chain and matching Cloudflare client report.                               |
+| Studio   | `https://open-design.ai/studio/` | Cloudflare → landing Router → Studio origin through Cloudflare and ALB → dedicated Studio gateway → OpenGame. Require a valid Router proof for the original target. |
+
+Platform owns two persistent startup settings. With `OD_DESKTOP_PRIVILEGE`
+absent or `0`, the gateway ignores `OD_DESKTOP_WORK_PAGES` and preserves existing
+forwarding, including untrusted header values. Only a production full-site
+relay with both product mounts off accepts `1`. Set
+`OD_DESKTOP_WORK_PAGES=<public homepage>,<home SHA-256>,<work SHA-256>`
+with the exact URL above and two 64-digit lowercase hex digests, in that
+order, without spaces. There are no defaults. Pin the homepage independently
+from the shared work template. A different template receives no marker.
+
+The work digest applies only to these OpenGame catalog paths. Compare raw
+paths exactly, ignoring the query for lookup. The existing navigation filter
+still excludes downloads and raw responses. Never log query values.
+
+| Apps                           | Studio                                |
+| ------------------------------ | ------------------------------------- |
+| `/create/text-to-image`        | `/studio/create/text-to-image`        |
+| `/create/image-edit`           | `/studio/create/image-edit`           |
+| `/create/remove-background`    | `/studio/create/remove-background`    |
+| `/create/image-blend`          | `/studio/create/image-blend`          |
+| `/create/relight`              | `/studio/create/relight`              |
+| `/create/text-to-video`        | `/studio/create/text-to-video`        |
+| `/create/image-to-video`       | `/studio/create/image-to-video`       |
+| `/create/video-camera-control` | `/studio/create/video-camera-control` |
+| `/create/video-multi-shot`     | `/studio/create/video-multi-shot`     |
+| `/design/text-to-image`        | `/studio/design/text-to-image`        |
+| `/design/image-edit`           | `/studio/design/image-edit`           |
+| `/design/remove-background`    | `/studio/design/remove-background`    |
+| `/design/image-blend`          | `/studio/design/image-blend`          |
+| `/design/relight`              | `/studio/design/relight`              |
+| `/cinema/text-to-video`        | `/studio/cinema/text-to-video`        |
+| `/cinema/image-to-video`       | `/studio/cinema/image-to-video`       |
+| `/cinema/video-camera-control` | `/studio/cinema/video-camera-control` |
+| `/cinema/video-multi-shot`     | `/studio/cinema/video-multi-shot`     |
+
+An enabled relay strips all request and upstream copies of
+`X-OD-Desktop-Privilege`, including upgrades. An existing copy on either side
+disqualifies the response. Only an exact top-level GET navigation with HTML
+accepted can qualify. The relay asks for an uncached identity response and
+checks all bytes before sending exactly one `X-OD-Desktop-Privilege: studio-v1`.
+Conditional requests, preloads, cache indicators, redirects, downloads and
+template mismatches receive no marker.
+
+#### Enable one site at a time
+
+1. Keep desktop acceptance closed. Obtain owner and company approval before
+   deploying or changing any live setting. Record the site, gateway revision,
+   both reviewed template digests, edge rules and matching signed client policy.
+2. **OpenGame** must supply a stable, isolated work page with trusted scripts
+   and separate user content, previews and shares. Review the actual release
+   artifact and compute SHA-256 over its exact unencoded HTML bytes. Require
+   status 200, one `text/html` field (optional UTF-8 charset), fixed length
+   from 1 byte to 1 MiB and no transformations. Re-review every template change.
+3. **Cloudflare** must enforce HTTPS and the original host and target, reject
+   client-supplied markers, bypass all document caches and purge stale variants.
+   Verify that alternate origins, workers, redirects and error pages cannot add
+   or replay a marker. Disable HTML rewriting. **Studio Router** must also sign
+   the original request, preserve navigation metadata, avoid redirect following
+   and caching, and pass only a single valid gateway marker on the exact route.
+4. With the client still closed, configure both approved pins and switch on that
+   site's gateway, then restart its replicas. Repeat fresh main-frame loads at
+   the homepage and every work URL, with and without a query. Inspect raw headers and the decoded body. Require
+   the reviewed digest, one HTML field, exactly one marker,
+   `Cache-Control: no-store`, no validators or CDN overrides and no cache hits. Confirm the
+   other site remains unchanged.
+5. Check forged and repeated fields, unlisted paths, frames, HEAD,
+   conditional requests, cached replies, redirects, errors and a changed
+   template in controlled fixtures. Require zero markers. On Studio also
+   verify unsigned and replayed Router requests fail. Stop on any discrepancy.
+6. Allow desktop acceptance for that site only after verifying signed admission,
+   the active account and workspace, and the final network response bound to
+   the original request, window, main frame, loader, partition and URL. Reject
+   cached, service-worker-controlled, synthetic or unverifiable documents.
+   Repeat the checks independently for the other site.
+
+The marker identifies a reviewed shell. The homepage is an entry point only.
+Never add it to `privilegedDocuments` or grant reports or other native abilities
+there. The signed `reportDocuments` policy can cover up to 36 work URLs.
+On same-document navigation, keep the evidence bound to the same loader and
+main frame. Recheck the current path on every report, close the channel when
+leaving the list and allow reopening on return. Discard evidence on reload,
+document replacement, account change or crash. The desktop must verify task
+completion separately.
+
+#### Disable or roll back
+
+Revoke desktop acceptance for the site first and invalidate active grants.
+Suppress the marker at the edge, set `OD_DESKTOP_PRIVILEGE=0` or unset it,
+remove both pins and restart all affected replicas. Purge any stale variants.
+Verify the public response has no marker and the desktop rejects the page
+even with an injected header. The gateway change can then be reverted alone.
+Keep acceptance closed throughout a rollback or template replacement.
+
 ## Routing and cache behavior
 
 | Request                                                                                         | Result                                                                                                                                          |
