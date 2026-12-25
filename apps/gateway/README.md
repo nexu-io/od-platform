@@ -63,30 +63,74 @@ redirects, cache hits and edge errors. Check there for exactly one header and re
 stronger existing policies. Removing a host stops the rollout but cannot clear
 an HSTS policy already cached by clients.
 
-### Desktop editor documents
+### Desktop work pages
 
-The platform team owns the persistent startup switch `OD_DESKTOP_PRIVILEGE`.
-Absent or `0` leaves forwarding unchanged, including any untrusted headers.
-Disable desktop acceptance before rolling back the gateway. Only a production
-full-site listener accepts `1`. It requires `OD_DESKTOP_WORK_PAGES`, a comma-separated
-list of exact `https://apps.open-design.ai/editor/<id>=<sha256>` entries on Apps
-or `https://open-design.ai/studio/editor/<id>=<sha256>` entries on Studio.
-Use ASCII letters, digits, hyphens and underscores for IDs and lowercase hex for
-the reviewed template's byte digest. There are no default pages.
+Keep both sites off. The two candidate URLs below match the report policy in
+[open-design#10173](https://github.com/nexu-io/open-design/pull/10173).
+They require separate approval and template evidence for each site.
 
-When enabled the listener strips incoming and upstream `X-OD-Desktop-Privilege`.
-Only top-level GET navigations to a listed page can receive `studio-v1`.
-The gateway requests identity encoding and verifies the complete 200 HTML body
-before writing headers. Only fixed-length, unencoded templates up to 1 MiB
-qualify. Dynamic or changed bodies fail closed. Marked responses use `no-store`
-without validators or CDN cache overrides.
+| Listener | Exact public URL                      | Required request path                                                                                                                                               |
+| -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Apps     | `https://apps.open-design.ai/media`   | Cloudflare → public ALB → Apps full-site gateway → OpenGame. Require the trusted two-hop chain and matching Cloudflare client report.                               |
+| Studio   | `https://open-design.ai/studio/media` | Cloudflare → landing Router → Studio origin through Cloudflare and ALB → dedicated Studio gateway → OpenGame. Require a valid Router proof for the original target. |
 
-Keep acceptance off until the outer edge and Studio Router enforce the same
-boundary, stale caches are excluded, and the editor isolates user content.
-A service worker can create a response without contacting this gateway. The
-desktop host must reject controlled or synthetic documents, unverifiable
-provenance, fragments and in-page mode changes. Require independent signed
-policy and session checks. This header cannot establish task completion.
+Platform owns two persistent startup settings. With `OD_DESKTOP_PRIVILEGE`
+absent or `0`, the gateway ignores `OD_DESKTOP_WORK_PAGES` and preserves existing
+forwarding, including untrusted header values. Only a production full-site
+relay with both product mounts off accepts `1`. It requires exactly one
+`OD_DESKTOP_WORK_PAGES=<public URL>=<sha256>` entry for that listener. Use
+64 lowercase hex digits. No default pin, query, fragment, trailing slash,
+wildcard, editor ID or second entry is allowed.
+
+An enabled relay strips all request and upstream copies of
+`X-OD-Desktop-Privilege`, including upgrades. An existing copy on either side
+disqualifies the response. Only an exact top-level GET navigation with HTML
+accepted can qualify. The relay asks for an uncached identity response and
+checks all bytes before sending exactly one `X-OD-Desktop-Privilege: studio-v1`.
+Conditional requests, preloads, cache indicators, redirects, downloads and
+template mismatches receive no marker.
+
+#### Enable one site at a time
+
+1. Keep desktop acceptance closed. Obtain owner and company approval before
+   deploying or changing any live setting. Record the site, gateway revision,
+   reviewed template digest, edge rules and matching signed client policy.
+2. **OpenGame** must supply a stable, isolated work page with trusted scripts
+   and separate user content, previews and shares. Review the actual release
+   artifact and compute SHA-256 over its exact unencoded HTML bytes. Require
+   status 200, one `text/html` field (optional UTF-8 charset), fixed length
+   from 1 byte to 1 MiB and no transformations. Re-review every template change.
+3. **Cloudflare** must enforce HTTPS and the original host and target, reject
+   client-supplied markers, bypass all document caches and purge stale variants.
+   Verify that alternate origins, workers, redirects and error pages cannot add
+   or replay a marker. Disable HTML rewriting. **Studio Router** must also sign
+   the original request, preserve navigation metadata, avoid redirect following
+   and caching, and pass only a single valid gateway marker on the exact route.
+4. With the client still closed, configure the approved pin and switch on that
+   site's gateway, then restart its replicas. At the public URL, repeat fresh
+   main-frame navigations. Inspect raw headers and the decoded body. Require
+   the reviewed digest, one HTML field, exactly one marker,
+   `Cache-Control: no-store`, no validators or CDN overrides and no cache hits. Confirm the
+   other site remains unchanged.
+5. Check forged and repeated fields, alternate paths, queries, frames, HEAD,
+   conditional requests, cached replies, redirects, errors and a changed
+   template in controlled fixtures. Require zero markers. On Studio also
+   verify unsigned and replayed Router requests fail. Stop on any discrepancy.
+6. Allow desktop acceptance for that site only after verifying signed admission,
+   the active account and workspace, and the final network response bound to
+   the original request, window, frame, partition and URL. Reject cached,
+   service-worker-controlled, synthetic or unverifiable documents. Invalidate
+   on reload, fragment or in-page changes. The gateway cannot see fragments
+   or prove task completion. Repeat the checks independently for the other site.
+
+#### Disable or roll back
+
+Revoke desktop acceptance for the site first and invalidate active grants.
+Suppress the marker at the edge, set `OD_DESKTOP_PRIVILEGE=0` or unset it,
+remove the pin and restart all affected replicas. Purge any stale variants.
+Verify the public response has no marker and the desktop rejects the page
+even with an injected header. The gateway change can then be reverted alone.
+Keep acceptance closed throughout a rollback or template replacement.
 
 ## Routing and cache behavior
 

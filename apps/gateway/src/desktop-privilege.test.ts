@@ -19,6 +19,7 @@ const flags = { forward: true, motion: false, game: false };
 const edge = { "x-forwarded-for": client + ", 172.64.32.10", "cf-connecting-ip": client };
 const navigation = { ...edge, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
 const html = { "content-type": "text/html; charset=utf-8", "content-length": String(body.length) };
+
 function relay(handler: Parameters<typeof productionFixture>[2]) {
   return productionFixture(flags, undefined, handler, studioSite.proxyChain);
 }
@@ -37,23 +38,56 @@ function enable() {
 it.each([undefined, "0"])("preserves existing passthrough when disabled (%s)", async (value) => {
   vi.stubEnv("OD_DESKTOP_PRIVILEGE", value);
   vi.stubEnv("OD_DESKTOP_WORK_PAGES", "invalid");
+  const original = {
+    [name]: "untrusted",
+    "cache-control": "private",
+    "accept-encoding": "gzip",
+    "if-none-match": "old",
+  };
+  const seen: IncomingMessage["headers"][] = [];
   using site = await relay((req, res) => {
+    seen.push(req.headers);
     res
-      .writeHead(200, {
+      .writeHead(req.url === path ? 200 : 302, {
         ...html,
         [name]: req.headers[name],
         "cache-control": "private",
+        "cdn-cache-control": "public",
         etag: "old",
+        "last-modified": "yesterday",
+        ...(req.url !== path && { location: path }),
       })
       .end(body);
   });
-  const reply = await site.read(path, { ...navigation, [name]: "original" });
-  expect(reply.data).toEqual(Buffer.from(body));
-  expect(reply.headers).toMatchObject({
-    [name]: "original",
-    "cache-control": "private",
-    etag: "old",
+  for (const url of [path, "/login"]) {
+    const reply = await site.read(url, { ...navigation, ...original });
+    expect(reply.status).toBe(url === path ? 200 : 302);
+    expect(reply.data).toEqual(Buffer.from(body));
+    expect(reply.headers).toMatchObject({
+      ...html,
+      [name]: "untrusted",
+      "cache-control": "private",
+      "cdn-cache-control": "public",
+      etag: "old",
+      "last-modified": "yesterday",
+      ...(url !== path && { location: path }),
+    });
+  }
+  expect(seen).toMatchObject([original, original]);
+});
+
+it("strips both directions outside the media route, even on a redirect", async () => {
+  enable();
+  const seen: string[][] = [];
+  using site = await relay((req, res) => {
+    seen.push(req.headersDistinct[name] ?? []);
+    res.writeHead(302, { location: path, [name]: ["studio-v1", "duplicate"] }).end();
   });
+  const result = await site.read("/login", { ...navigation, [name]: "studio-v1" });
+  expect(result.status).toBe(302);
+  expect(result.headers.location).toBe(path);
+  expect(result.headers[name]).toBeUndefined();
+  expect(seen).toEqual([[]]);
 });
 
 it("issues one fresh marker only after matching the complete pinned document", async () => {
@@ -148,7 +182,7 @@ it("does not promote an edge fallback or a direct relay", async () => {
 
 it("withholds privilege outside an exact media navigation", async () => {
   enable();
-  using site = await relay((_, res) => res.writeHead(200, html).end(body));
+  using site = await relay(serve);
   for (const url of [
     "/",
     "/login",
@@ -171,6 +205,8 @@ it("withholds privilege outside an exact media navigation", async () => {
   for (const [key, value] of [
     [name, "studio-v1"],
     [name, "studio-v1, studio-v1"],
+    ["if-match", "*"],
+    ["if-unmodified-since", "old"],
     ["if-none-match", "*"],
     ["if-modified-since", "old"],
     ["if-range", "old"],
@@ -179,6 +215,8 @@ it("withholds privilege outside an exact media navigation", async () => {
     ["sec-fetch-dest", "script"],
     ["sec-fetch-mode", "cors"],
     ["accept", "application/json"],
+    ["accept", "text/html;q=0"],
+    ["connection", "sec-fetch-mode"],
     ["range", "bytes=0-1"],
     ["service-worker-navigation-preload", "true"],
     ["purpose", "prefetch"],
@@ -202,6 +240,8 @@ it("rejects redirects, errors, ambiguous HTML, downloads and unpinned bodies", a
   status = 200;
   for (extra of [
     { "content-type": "application/json" },
+    { connection: "content-type" },
+    { connection: "content-length" },
     { "content-type": ["text/html", "text/html"] },
     { "content-type": "text/html, text/plain" },
     { "content-disposition": "attachment" },
