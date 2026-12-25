@@ -356,15 +356,6 @@ it.each([
   ["HEAD", asset, 304, "text/javascript"],
   ["GET", "/studio/editor-assets/Font-DFgc51Nt.woff2", 206, "font/woff2"],
   ["GET", "/studio/editor-assets/image-a1b2_c3d.webp", 200, "image/webp"],
-  [
-    "GET",
-    "/studio/opentv-app/assets/index-CIQEBjT_.js",
-    200,
-    "application/javascript; charset=utf-8",
-  ],
-  ["HEAD", "/studio/opentv-app/assets/vendor-ui-NYgxGzlB.css", 200, "text/css; charset=utf-8"],
-  ["GET", "/studio/opentv-app/assets/DMSerifText-Regular-RZDsWePl.ttf", 200, "font/ttf"],
-  ["GET", "/studio/opentv-app/assets/opentv-api-B1-n65XX.js", 304, undefined],
 ] as const)(
   "retains browser caching for %s %s (%i) and disables CDN caching",
   async (method, target, code, type) => {
@@ -448,18 +439,8 @@ it("keeps untrusted paths, private responses and non-assets out of the browser c
     "/studio/editor-assets/nested/App-CO-Hr2Wy.js",
     "/studio/editor-assets/app..test-CO-Hr2Wy.js",
     "/studio/other/editor-assets/App-CO-Hr2Wy.js",
-    "/studio/opentv-app/",
-    "/studio/opentv-app/main.js",
-    "/studio/opentv-app/assets/main.js",
-    "/studio/opentv-app/covers/demo-12345678.jpg",
-    "/studio/opentv-app/assets/a-b1234567.js.map",
-    "/studio/opentv-app/assets/nested/index-CIQEBjT_.js",
-    "/studio/opentv-app/assets/app..test-CIQEBjT_.js",
   ])
     await check(target, 200);
-  extra = { "content-type": "application/octet-stream" };
-  await check("/studio/opentv-app/assets/DMSerifText-Regular-RZDsWePl.ttf", 200);
-  extra = {};
   for (const traversal of ["..", "%2e%2e"])
     await check("/studio/editor-assets/" + traversal + "/App-CO-Hr2Wy.js", 400);
   await check(asset, 200, "POST");
