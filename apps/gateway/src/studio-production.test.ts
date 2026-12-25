@@ -503,26 +503,32 @@ it("preserves Studio rejection responses if warnings fail", async () => {
   expect(warn).toHaveBeenCalledTimes(3);
 });
 
-it("requires Router verification and a site-specific desktop media pin", async () => {
-  const path = "/studio/media";
+it("requires Router verification and site-specific desktop shell pins", async () => {
+  const path = "/studio/create/image-edit";
+  const home = "<html>home</html>";
+  const homePin = createHash("sha256").update(home).digest("hex");
   const body = "<html>studio</html>";
   const pin = createHash("sha256").update(body).digest("hex");
   const name = "x-od-desktop-privilege";
   vi.stubEnv("OD_DESKTOP_PRIVILEGE", "1");
-  vi.stubEnv("OD_DESKTOP_WORK_PAGES", "https://apps.open-design.ai/media=" + pin);
+  vi.stubEnv("OD_DESKTOP_WORK_PAGES", ["https://apps.open-design.ai/", homePin, pin].join(","));
   expect(readProductionSite).toThrow("OD_DESKTOP_WORK_PAGES");
-  vi.stubEnv("OD_DESKTOP_WORK_PAGES", studioSite.publicOrigin + path + "=" + pin);
+  vi.stubEnv(
+    "OD_DESKTOP_WORK_PAGES",
+    [studioSite.publicOrigin + "/studio/", homePin, pin].join(","),
+  );
   using site = await productionFixture(
     flags,
     undefined,
     (req, res) => {
+      const content = req.url?.split("?", 1)[0] === "/studio/" ? home : body;
       res
         .writeHead(200, {
           "content-type": "text/html",
-          "content-length": String(body.length),
+          "content-length": String(content.length),
           ...(req.headers[name] && { [name]: req.headers[name] }),
         })
-        .end(body);
+        .end(content);
     },
     studioSite.proxyChain,
   );
@@ -537,8 +543,25 @@ it("requires Router verification and a site-specific desktop media pin", async (
   expect(result.body).toBe(body);
   for (const target of [
     "/studio/",
+    "/studio/?entry=1",
+    path + "?next=/editor",
+    "/studio/design/relight",
+    "/studio/cinema/video-multi-shot",
+  ]) {
+    const proof = { ...signed(target), ...nav };
+    const reply = await site.read(target, proof);
+    expect(reply.headers[name]).toBe("studio-v1");
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect((await site.read(target, proof)).status).toBe(403);
+  }
+  for (const target of [
+    "/studio",
+    "/studio/media",
     "/studio/editor/p1",
-    path + "?share=1",
+    "/studio/assets",
+    "/studio/project",
+    "/studio/sound",
+    path + "/",
     "/studio/auth/session",
   ]) {
     expect((await site.read(target, { ...signed(target), ...nav })).headers[name]).toBeUndefined();

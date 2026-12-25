@@ -10,10 +10,13 @@ import {
 import { productionOrigin } from "../../../registry/production-site.ts";
 import { desktopPages } from "./desktop-privilege.ts";
 
-const path = "/media";
+const path = "/create/text-to-image";
+const home = "<html>home</html>";
+const homeDigest = createHash("sha256").update(home).digest("hex");
+const root = productionOrigin + "/";
 const body = "<html>workspace</html>";
 const digest = createHash("sha256").update(body).digest("hex");
-const page = productionOrigin + path + "=" + digest;
+const page = [root, homeDigest, digest].join(",");
 const name = "x-od-desktop-privilege";
 const flags = { forward: true, motion: false, game: false };
 const edge = { "x-forwarded-for": client + ", 172.64.32.10", "cf-connecting-ip": client };
@@ -180,11 +183,65 @@ it("does not promote an edge fallback or a direct relay", async () => {
   ).toBeUndefined();
 });
 
-it("withholds privilege outside an exact media navigation", async () => {
+it.each(["", "/studio"])("pins only the homepage and 18 catalog paths under '%s'", (prefix) => {
+  const origin = prefix ? studioSite.publicOrigin : productionOrigin;
+  const pages = desktopPages(
+    {
+      OD_PROD_FULL_SITE: "1",
+      OD_DEPLOYMENT_ENV: "prod",
+      OD_DESKTOP_PRIVILEGE: "1",
+      OD_DESKTOP_WORK_PAGES: [origin + prefix + "/", homeDigest, digest].join(","),
+    },
+    prefix ? origin : undefined,
+  );
+  const images = ["text-to-image", "image-edit", "remove-background", "image-blend", "relight"];
+  const videos = ["text-to-video", "image-to-video", "video-camera-control", "video-multi-shot"];
+  const expected = new Map([[prefix + "/", homeDigest]]);
+  for (const scene of [...images, ...videos]) expected.set(prefix + "/create/" + scene, digest);
+  for (const scene of images) expected.set(prefix + "/design/" + scene, digest);
+  for (const scene of videos) expected.set(prefix + "/cinema/" + scene, digest);
+  expect(pages).toEqual(expected);
+});
+
+it("checks homepage and work page bytes independently and ignores query values", async () => {
+  enable();
+  let content = home;
+  using site = await relay((_, res) => {
+    res.writeHead(200, { ...html, "content-length": content.length }).end(content);
+  });
+  for (const url of [
+    "/",
+    "/?next=/project",
+    path,
+    path + "?next=/",
+    "/design/relight",
+    "/cinema/image-to-video",
+  ]) {
+    const homepage = url.split("?", 1)[0] === "/";
+    content = homepage ? home : body;
+    expect((await site.read(url, navigation)).headers[name]).toBe("studio-v1");
+    content = homepage ? body : home;
+    expect((await site.read(url, navigation)).headers[name]).toBeUndefined();
+  }
+});
+
+it("withholds privilege outside an exact work page navigation", async () => {
   enable();
   using site = await relay(serve);
   for (const url of [
-    "/",
+    "/media",
+    "/assets",
+    "/sound",
+    "/editor",
+    "/project",
+    "/design/text-to-video",
+    "/cinema/text-to-image",
+    "/create/not-a-scene",
+    "/create/text-to-image/extra",
+    "/create/%74ext-to-image",
+    "/create/Text-to-image",
+    "/studio" + path,
+    "/share?next=" + path,
     "/login",
     "/auth/callback",
     "/oauth/authorize",
@@ -193,11 +250,9 @@ it("withholds privilege outside an exact media navigation", async () => {
     "/play/a",
     "/editor/other",
     path + "/",
-    path + "?preview",
-    path + "?share=1",
-    path + "?",
+    path + "?download",
+    path + "?raw",
     path + "#preview",
-    "/%6dedia",
     "/studio/media",
   ]) {
     expect((await site.read(url, navigation)).headers[name]).toBeUndefined();
@@ -269,11 +324,14 @@ it("rejects invalid switches, hosts, paths and pins", () => {
     page + "," + page,
     page + "=",
     page.slice(0, -1),
-    page.replace(path, "/login"),
-    page.replace(path, "/editor/p1"),
-    page.replace(path, "/studio/media"),
-    page.replace(path, path + "?share"),
-    page.replace(path, path + "#preview"),
+    page.replace(root, root + "media"),
+    page.replace(root, root + "studio/"),
+    page.replace(root, root + "?share"),
+    page.replace(root, root + "#preview"),
+    page.replace(homeDigest, ""),
+    page.replace(homeDigest, homeDigest.toUpperCase()),
+    page.replace(digest, ""),
+    page.replace("," + digest, ""),
     page.replace(productionOrigin, "https://other.test"),
   ])
     expect(() => desktopPages({ ...env, OD_DESKTOP_WORK_PAGES: value })).toThrow(
@@ -297,7 +355,7 @@ it.each([
   enable();
   vi.stubEnv(
     "OD_DESKTOP_WORK_PAGES",
-    productionOrigin + path + "=" + createHash("sha256").update(content).digest("hex"),
+    [root, homeDigest, createHash("sha256").update(content).digest("hex")].join(","),
   );
   using site = await relay((_, res) => {
     res.setHeader("content-type", "text/html");

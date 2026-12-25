@@ -127,7 +127,7 @@
         "apps/gateway/src/completion-log.ts": "13055ce11c307f24d59684690269c0f4df4be670b0f19db6b4e516b1ec6ac710",
         "apps/gateway/src/design-test-machine.ts": "65aafd0d550c107db813b75e5c2644b07bedbb7fe954a4fbf23b6c74b88fc3f4",
         "apps/gateway/src/design-test.ts": "6ea861e569a1cd69872941be5109b2d84894e68d5c7b04cf8cab300bfcc0bb51",
-        "apps/gateway/src/desktop-privilege.ts": "44fe2d1818e2fe5940f86c699bc32aac8f9f9c8e9fca67afbb32edf2f6aa7953",
+        "apps/gateway/src/desktop-privilege.ts": "efa5c5006574a161bcb206152431f79b4b6df7f9272672b4b8863c7c69e8bf20",
         "apps/gateway/src/document-locale.ts": "f25607e5546d9bb624887d81148f9f8ba05ba58de0f06c24ca1ea7fcfd16a60c",
         "apps/gateway/src/document-startup.ts": "4b5200bd4de7364540d5a2f6deccf3e7d973229b3381c168431cb4a55413bd7e",
         "apps/gateway/src/env.ts": "70ca97d47f7eecb7aa2972bf1f13ff6928c3cb1021fc2dd700c847ce4565caed",

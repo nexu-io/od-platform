@@ -6,6 +6,27 @@ import { restrictCaching } from "./studio-passthrough.ts";
 
 export const privilegeHeader = "x-od-desktop-privilege";
 
+const workPaths = [
+  "/create/text-to-image",
+  "/create/image-edit",
+  "/create/remove-background",
+  "/create/image-blend",
+  "/create/relight",
+  "/create/text-to-video",
+  "/create/image-to-video",
+  "/create/video-camera-control",
+  "/create/video-multi-shot",
+  "/design/text-to-image",
+  "/design/image-edit",
+  "/design/remove-background",
+  "/design/image-blend",
+  "/design/relight",
+  "/cinema/text-to-video",
+  "/cinema/image-to-video",
+  "/cinema/video-camera-control",
+  "/cinema/video-multi-shot",
+];
+
 export function desktopPages(env: NodeJS.ProcessEnv, studioOrigin?: string) {
   const enabled = env.OD_DESKTOP_PRIVILEGE ?? "0";
   if (enabled === "0") return;
@@ -17,29 +38,35 @@ export function desktopPages(env: NodeJS.ProcessEnv, studioOrigin?: string) {
     env.OD_PROD_MOTION_MOUNT === "1"
   )
     throw new Error("Invalid OD_DESKTOP_PRIVILEGE");
-  const path = studioOrigin ? "/studio/media" : "/media";
-  const [url, digest, extra] = (env.OD_DESKTOP_WORK_PAGES ?? "").split("=");
+  const prefix = studioOrigin ? "/studio" : "";
+  const [url, home, work, extra] = (env.OD_DESKTOP_WORK_PAGES ?? "").split(",");
+  const digest = /^[a-f0-9]{64}$/u;
   if (
-    url !== (studioOrigin ?? productionOrigin) + path ||
-    !digest ||
-    !/^[a-f0-9]{64}$/u.test(digest) ||
+    url !== (studioOrigin ?? productionOrigin) + prefix + "/" ||
+    !home ||
+    !digest.test(home) ||
+    !work ||
+    !digest.test(work) ||
     extra !== undefined
   )
     throw new Error("Invalid OD_DESKTOP_WORK_PAGES");
-  return { path, digest };
+  const pages = new Map([[prefix + "/", home]]);
+  for (const path of workPaths) pages.set(prefix + path, work);
+  return pages;
 }
 
 export function desktopTemplate(
   request: IncomingMessage,
   headers: OutgoingHttpHeaders,
-  page: NonNullable<ReturnType<typeof desktopPages>>,
+  pages: ReadonlyMap<string, string>,
   trustedNavigation: boolean,
 ) {
   delete headers[privilegeHeader];
+  const digest = pages.get(request.url?.split("?", 1)[0] ?? "");
   if (
     !trustedNavigation ||
     request.method !== "GET" ||
-    request.url !== page.path ||
+    !digest ||
     request.headersDistinct.accept?.length !== 1 ||
     !headers.accept ||
     !headers["sec-fetch-dest"] ||
@@ -60,7 +87,7 @@ export function desktopTemplate(
     return;
   headers["accept-encoding"] = "identity";
   headers["cache-control"] = "no-cache, no-store";
-  return page.digest;
+  return digest;
 }
 
 export function sendDesktopPage(
