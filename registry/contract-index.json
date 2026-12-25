@@ -185,7 +185,7 @@
         "apps/gateway/src/site-response.ts": "9d6b111e891e5880c935e4195836bc3cf1ac0101ad962e2e0967a475e33636fe",
         "apps/gateway/src/statistics-consent-keys.ts": "959cf3e568956841639d36d0492c90b16a716f4bfdb50a3431b4948acffeb5b1",
         "apps/gateway/src/statistics-consent.ts": "b9ed6edacb45b7f919ee891f49898011680c0f9b120259a08534a1b0b5871369",
-        "apps/gateway/src/studio-passthrough.ts": "f5afc2e92d839faf941e47c88739aa9324e485d432459957d2dd78d09f6f6366",
+        "apps/gateway/src/studio-passthrough.ts": "c619cc0743b6deda924fef744390df78cd4bd5c7053a9457bd1043fbad0dffc6",
         "apps/gateway/src/traffic-drill.ts": "ba6d11198212fff7909c8ce57ea4e7a704e239c21004247de6638e8cbe569464",
         "apps/gateway/src/visitor-consent.ts": "8f5707ca5a51bc6f52ccef3c689b5c23988146606e213ca2faff2ae8811de1c1",
         "apps/gateway/src/visitor-grants.ts": "c09c35a7dfee4e3eb1571ac7fd60a63f79d1b588dde4964123989063439a31d7",
