@@ -64,7 +64,7 @@ jobs:
           diff <(awk '{print $2}' checksums.txt) <(printf '%s\n' image.tar candidate/release.json fallback/release.json)
           sha256sum --check --strict checksums.txt
           docker load -i image.tar
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.OD_DESIGN_TEST_IMAGE_ROLE_ARN }}
           aws-region: us-east-1
@@ -105,7 +105,7 @@ jobs:
             rm -rf "$DOCKER_CONFIG"
           fi
           printf 'DOCKER_CONFIG=\n' >> "$GITHUB_ENV"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.OD_DESIGN_TEST_ARCHIVE_ROLE_ARN }}
           aws-region: us-east-1
