@@ -190,7 +190,7 @@ jobs:
           pnpm install --frozen-lockfile --filter @opendesignai/shell... --filter @opendesignai/gateway...
           pnpm --filter @opendesignai/contracts build
           node scripts/verify-remote-host.ts "$RUNNER_TEMP/gateway-shell" "$RUNNER_TEMP/gateway-symbols"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         id: symbol_credentials
         if: steps.freshness.outputs.current == 'true' && github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -297,7 +297,7 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         id: receipt_credentials
         continue-on-error: true
         with:
