@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "100 $/mese",
     "+{count} more": "+{count} altri",
-    "/mo · annual promo": "/mese · promo annuale",
     "1 year": "1 anno",
     "30 days": "30 giorni",
-    "7 days of unlimited use": "7 giorni di uso illimitato",
     "90 days": "90 giorni",
     "A newer desktop version is ready to download.": "Una versione desktop più recente è pronta per il download.",
     "A → B transition": "Transizione A → B",
@@ -150,7 +147,6 @@
     "Free credits": "Crediti gratis",
     "Free plan": "Piano gratuito",
     "General": "Generali",
-    "Go Max annual from": "Go Max annuale da",
     "Go back": "Indietro",
     "Go to console": "Vai alla console",
     "Go to sign in": "Vai all’accesso",
@@ -224,7 +220,6 @@
     "Playable games": "Giochi giocabili",
     "Please update OpenDesign to continue": "Aggiorna OpenDesign per continuare",
     "Plus and above": "Plus e superiori",
-    "Pricing · Black Friday up to 50% off": "Pricing · Black Friday: fino al 50% di sconto",
     "Privacy & data": "Privacy e dati",
     "Privacy settings": "Impostazioni privacy",
     "Privacy settings saved": "Impostazioni sulla privacy salvate",
@@ -283,7 +278,6 @@
     "Sign in": "Accedi",
     "Sign in again": "Accedi di nuovo",
     "Sign in for starter trial credits": "Accedi per ricevere crediti di prova",
-    "Sign in for {offer} on select models": "Accedi per ottenere {offer} dei modelli selezionati",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Accedi dal terminale dell’agente. OpenMotion non copia mai le tue credenziali.",
     "Sign in now": "Accedi ora",
     "Sign in to access your asset library": "Accedi per aprire la tua libreria di risorse",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "es. Laptop Cursor o runner CI",
     "the latest version": "la versione più recente",
     "top AI models": "migliori modelli IA",
-    "up to 20% off": "fino al 20% di sconto",
     "{count} GitHub stars": "{count} stelle su GitHub",
-    "{offer} on select models": "{offer} dei modelli selezionati",
     "{plan} plan": "Piano {plan}"
   }
 }

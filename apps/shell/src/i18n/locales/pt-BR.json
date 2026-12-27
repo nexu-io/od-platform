@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "US$ 100/mês",
     "+{count} more": "+{count} mais",
-    "/mo · annual promo": "/mês · oferta anual",
     "1 year": "1 ano",
     "30 days": "30 dias",
-    "7 days of unlimited use": "7 dias de uso ilimitado",
     "90 days": "90 dias",
     "A newer desktop version is ready to download.": "Uma nova versão para desktop está disponível para download.",
     "A → B transition": "Transição A → B",
@@ -150,7 +147,6 @@
     "Free credits": "Créditos grátis",
     "Free plan": "Plano gratuito",
     "General": "Geral",
-    "Go Max annual from": "Go Max anual a partir de",
     "Go back": "Voltar",
     "Go to console": "Ir para o console",
     "Go to sign in": "Ir para login",
@@ -224,7 +220,6 @@
     "Playable games": "Jogos jogáveis",
     "Please update OpenDesign to continue": "Atualize o OpenDesign para continuar",
     "Plus and above": "Plus ou superior",
-    "Pricing · Black Friday up to 50% off": "Pricing · Black Friday: até 50% de desconto",
     "Privacy & data": "Privacidade e dados",
     "Privacy settings": "Configurações de privacidade",
     "Privacy settings saved": "Configurações de privacidade salvas",
@@ -283,7 +278,6 @@
     "Sign in": "Entrar",
     "Sign in again": "Entrar novamente",
     "Sign in for starter trial credits": "Entre para ganhar créditos iniciais",
-    "Sign in for {offer} on select models": "Entre para ter {offer} de modelos selecionados",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Entre no terminal do próprio agente. O OpenMotion nunca copia suas credenciais.",
     "Sign in now": "Entrar agora",
     "Sign in to access your asset library": "Entre para acessar sua biblioteca de recursos",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "ex. Notebook Cursor ou runner de CI",
     "the latest version": "a versão mais recente",
     "top AI models": "principais modelos de IA",
-    "up to 20% off": "até 20% de desconto",
     "{count} GitHub stars": "{count} estrelas no GitHub",
-    "{offer} on select models": "{offer} de modelos selecionados",
     "{plan} plan": "Plano {plan}"
   }
 }

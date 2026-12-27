@@ -32,30 +32,6 @@
       "removeBy": "2027-01-21"
     },
     {
-      "id": "black-friday-assets",
-      "kind": "patch",
-      "owner": "platform",
-      "introducedBy": "#29, #91, #93",
-      "introducedOn": "2026-12-06",
-      "files": [
-        "registry/campaigns.json",
-        "apps/shell/src/styles/black-friday-account.webp",
-        "apps/shell/src/styles/campaigns.css",
-        "apps/shell/src/ui/settings/AccountCampaignOffer.tsx",
-        "e2e/motion-smoke/black-friday-pricing.spec.ts",
-        "apps/shell/src/styles/motion-header.css",
-        "apps/shell/src/styles/tokens.css",
-        "apps/shell/src/ui/Campaigns.tsx",
-        "apps/shell/src/session/pricing.ts",
-        "apps/shell/src/storage/legacy-preferences.ts",
-        "apps/shell/src/campaigns/assets/bytedance-color.svg",
-        "apps/shell/src/campaigns/assets/nano-banana-color.svg",
-        "apps/shell/src/campaigns/assets/openai.svg"
-      ],
-      "exit": "After the configured campaign window ends and active placements are verified inactive, remove campaign-specific copy, art, presentation branches and fixtures; preserve generic campaign placements and still-referenced immutable assets.",
-      "removeBy": "2026-12-18"
-    },
-    {
       "id": "motion-token-aliases",
       "kind": "expand",
       "owner": "platform",
@@ -63,10 +39,11 @@
       "introducedOn": "2026-12-05",
       "files": [
         "apps/shell/src/styles/motion-token-aliases.css",
+        "apps/shell/src/styles/tokens.css",
         "apps/shell/src/styles/shell.css",
         "apps/shell/src/styles/theme.test.ts"
       ],
-      "exit": "After the public token contract and strict CSS isolation are in force and all active/rollback Motion artifacts use public tokens in both themes with zero legacy alias references, remove the alias declarations, import and alias-only tests.",
+      "exit": "After the public token contract and strict CSS isolation are in force and all active/rollback Motion artifacts use public tokens in both themes with zero legacy alias references, remove the alias declarations, import, alias-only tests, and the underlying --od-black-friday-* tokens in tokens.css that support those aliases.",
       "removeBy": "2027-01-19"
     },
     {

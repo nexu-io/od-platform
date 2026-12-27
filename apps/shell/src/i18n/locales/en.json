@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "$100/mo",
     "+{count} more": "+{count} more",
-    "/mo · annual promo": "/mo · annual promo",
     "1 year": "1 year",
     "30 days": "30 days",
-    "7 days of unlimited use": "7 days of unlimited use",
     "90 days": "90 days",
     "A newer desktop version is ready to download.": "A newer desktop version is ready to download.",
     "A → B transition": "A → B transition",
@@ -150,7 +147,6 @@
     "Free credits": "Free credits",
     "Free plan": "Free plan",
     "General": "General",
-    "Go Max annual from": "Go Max annual from",
     "Go back": "Go back",
     "Go to console": "Go to console",
     "Go to sign in": "Go to sign in",
@@ -224,7 +220,6 @@
     "Playable games": "Playable games",
     "Please update OpenDesign to continue": "Please update OpenDesign to continue",
     "Plus and above": "Plus and above",
-    "Pricing · Black Friday up to 50% off": "Pricing · Black Friday up to 50% off",
     "Privacy & data": "Privacy & data",
     "Privacy settings": "Privacy settings",
     "Privacy settings saved": "Privacy settings saved",
@@ -283,7 +278,6 @@
     "Sign in": "Sign in",
     "Sign in again": "Sign in again",
     "Sign in for starter trial credits": "Sign in for starter trial credits",
-    "Sign in for {offer} on select models": "Sign in for {offer} on select models",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.",
     "Sign in now": "Sign in now",
     "Sign in to access your asset library": "Sign in to access your asset library",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "e.g. Cursor laptop or CI runner",
     "the latest version": "the latest version",
     "top AI models": "top AI models",
-    "up to 20% off": "up to 20% off",
     "{count} GitHub stars": "{count} GitHub stars",
-    "{offer} on select models": "{offer} on select models",
     "{plan} plan": "{plan} plan"
   }
 }

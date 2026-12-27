@@ -4,15 +4,6 @@ export const MOTION_LOCALE_KEY = "motion.studio.locale";
 export const LEGACY_THEME_KEY = "hf-studio-ui-preferences";
 
 export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = [
-  {
-    key: "campaign.black_friday_2026.dismissedOn",
-    legacy: "openmotion.black-friday-banner.dismissed-on",
-  },
-  {
-    key: "campaign.black_friday_2026.modalSeen",
-    legacy: "od_bf_magi2_modal_seen",
-    area: "session",
-  },
   { key: "device-id", legacy: "openmotion:tracking:device_id" },
   { key: "locale", legacy: MOTION_LOCALE_KEY },
   { key: "theme", legacy: LEGACY_THEME_KEY },
@@ -28,17 +19,13 @@ export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = [
 
 export interface LegacyValue {
   key: string;
-  readOnly?: boolean;
   read(raw: string): string | null;
   merge(value: string | null, raw: string | null): string | null;
 }
 
 export function legacyValue(owner: string, key: string, area: string): LegacyValue {
   if (key !== LEGACY_THEME_KEY || area !== "local") {
-    const readOnly =
-      owner === "shell" &&
-      (key === "openmotion.black-friday-banner.dismissed-on" || key === "od_bf_magi2_modal_seen");
-    return { key, readOnly, read: (raw) => raw, merge: (value) => value };
+    return { key, read: (raw) => raw, merge: (value) => value };
   }
   const shell = owner === "shell";
   return {

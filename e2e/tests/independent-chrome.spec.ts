@@ -68,7 +68,7 @@ for (const slow of [false, true]) {
     const popup = context.pages()[1]!;
     await expect(popup).toHaveTitle("Desktop pricing");
     expect(new URL(popup.url()).pathname).toBe("/zh/pricing/");
-    expect(new URL(popup.url()).searchParams.get("utm_campaign")).toBe("black_friday_2026");
+    expect(new URL(popup.url()).searchParams.get("utm_campaign")).toBe("winter");
     expect(await popup.evaluate(() => window.opener === null)).toBe(true);
     expect(upstream.handoffs).toHaveLength(0);
   });

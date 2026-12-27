@@ -71,10 +71,6 @@ function themeState(origin: string, theme: "dark" | "light", state: Target["stat
     const value = JSON.stringify({ ...readPreference(saved), theme, embeddedTheme: theme });
     return { name, value };
   });
-  preferences.push({
-    name: "openmotion.black-friday-banner.dismissed-on",
-    value: new Date().toISOString().slice(0, 10),
-  });
   return {
     cookies: state?.cookies ?? [],
     origins: [
@@ -150,7 +146,6 @@ export async function capture(
     ),
   });
   try {
-    await context.addCookies([{ name: "od_bf_magi2_modal_seen", value: "1", url: initial.origin }]);
     const redirects = new Set<string>();
     const documents = new Set<string>();
     const forwardedDocuments = new Set<string>();

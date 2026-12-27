@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "100 $/mois",
     "+{count} more": "+{count} de plus",
-    "/mo · annual promo": "/mois · offre annuelle",
     "1 year": "1 an",
     "30 days": "30 jours",
-    "7 days of unlimited use": "7 jours en illimité",
     "90 days": "90 jours",
     "A newer desktop version is ready to download.": "Une version de bureau plus récente est prête à être téléchargée.",
     "A → B transition": "Transition A → B",
@@ -150,7 +147,6 @@
     "Free credits": "Crédits offerts",
     "Free plan": "Forfait gratuit",
     "General": "Général",
-    "Go Max annual from": "Go Max annuel dès",
     "Go back": "Retour",
     "Go to console": "Accéder à la console",
     "Go to sign in": "Se connecter",
@@ -224,7 +220,6 @@
     "Playable games": "Jeux jouables",
     "Please update OpenDesign to continue": "Veuillez mettre à jour OpenDesign pour continuer",
     "Plus and above": "Plus et au-delà",
-    "Pricing · Black Friday up to 50% off": "Pricing · Black Friday : jusqu’à -50 %",
     "Privacy & data": "Confidentialité et données",
     "Privacy settings": "Paramètres de confidentialité",
     "Privacy settings saved": "Paramètres de confidentialité enregistrés",
@@ -283,7 +278,6 @@
     "Sign in": "Se connecter",
     "Sign in again": "Se reconnecter",
     "Sign in for starter trial credits": "Connectez-vous pour recevoir des crédits d’essai",
-    "Sign in for {offer} on select models": "Connectez-vous pour profiter de {offer} sur une sélection de modèles",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Connectez-vous dans le terminal de l’agent. OpenMotion ne copie jamais vos identifiants.",
     "Sign in now": "Se connecter",
     "Sign in to access your asset library": "Connectez-vous pour accéder à votre bibliothèque",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "ex. Ordinateur Cursor ou runner CI",
     "the latest version": "la dernière version",
     "top AI models": "meilleurs modèles IA",
-    "up to 20% off": "jusqu’à −20 %",
     "{count} GitHub stars": "{count} étoiles GitHub",
-    "{offer} on select models": "{offer} sur une sélection de modèles",
     "{plan} plan": "Forfait {plan}"
   }
 }

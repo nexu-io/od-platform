@@ -3,7 +3,7 @@ import { createGateway } from "../../apps/gateway/src/app.ts";
 import { CAMPAIGNS_PATH } from "../../registry/campaign-schema.ts";
 
 export const campaignRoute = `**${CAMPAIGNS_PATH}`;
-export const field = "black_friday_2026";
+export const field = "winter";
 export const campaign = {
   id: field,
   revision: 1,
@@ -32,11 +32,11 @@ export const campaign = {
       cta: { kind: "pricing", medium: "banner" },
     },
     "shell.modal": {
-      variant: "magi2",
+      variant: "winter",
       seen: {
-        cookie: "od_bf_magi2_modal_seen",
+        cookie: "od_winter_modal_seen",
         domain: ".campaign.localhost",
-        handoffParam: "od_bf_seen",
+        handoffParam: "od_winter_seen",
       },
       excludeModes: ["embedded", "desktop"],
       cta: { kind: "console", medium: "modal" },

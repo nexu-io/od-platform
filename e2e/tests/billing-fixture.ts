@@ -3,6 +3,8 @@ import { productApiPrefix, toPublicRegistry } from "@opendesignai/contracts";
 import { expect, test as base, type Page } from "@playwright/test";
 import registry from "../registry.json" with { type: "json" };
 
+// The pinned Motion event schema accepts only this campaign_id.
+export const trackedCampaignId = "black_friday_2026";
 const prefix = `${productApiPrefix("alpha")}/fixture-billing`;
 const auth = `${prefix}/auth`;
 const service = new URL(registry.products.find(({ name }) => name === "alpha")!.serviceUrl!);
@@ -100,11 +102,11 @@ export const test = base.extend<{ upstream: Upstream }>({
           serverTime: at,
           campaigns: [
             {
-              id: "black_friday_2026",
+              id: trackedCampaignId,
               window: { startsAt: "2026-11-21T18:00:00+08:00", endsAt: upstream.campaignEndsAt },
               audience: { products: ["alpha"] },
               attribution: {
-                utmCampaign: "black_friday_2026",
+                utmCampaign: "winter",
                 entrySource: "openmotion_manage_subscription",
               },
               placements: { "shell.banner": { cta: { kind: "pricing", medium: "banner" } } },

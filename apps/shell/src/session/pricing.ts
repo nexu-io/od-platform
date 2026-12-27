@@ -1,9 +1,9 @@
 import { isInAppPath } from "@opendesignai/contracts";
 
 const medium = {
-  bf_banner: "banner",
-  bf_hero: "hero",
-  bf_hub: "model_hub",
+  banner: "banner",
+  hero: "hero",
+  hub: "model_hub",
   header_pricing: "header",
   onetap: "onetap",
 } as const;
@@ -16,7 +16,7 @@ const modalControlKeys = new Set(
   `billing checkout plan interval workspaceId cloud_console_base
 od_origin od_entry_id od_entry_source od_entry_at od_conversion_source od_device_id od_placement_id od_campaign_id
 auth_token token access_token id_token code state od_auth od_flow od_flow_at redirect return_to email
-od_bf_seen bf_modal_preview bf_modal_variant od_campaign_preview
+od_campaign_preview
 targetPath requireAuth expectedAppUserId expectedSession unavailable reauth`.split(/\s+/u),
 );
 
@@ -111,14 +111,6 @@ export function campaignPricingHref(options: {
     const owned = new Set([...attributionKeys, ...url.searchParams.keys(), ...modalControlKeys]);
     for (const [key, value] of current.searchParams) {
       if (!owned.has(key)) params.append(key, value);
-    }
-    for (const [key, value] of Object.entries({
-      od_bf_source_origin: current.origin,
-      od_bf_source_path: current.pathname,
-      od_bf_placement: "black_friday_modal",
-    })) {
-      url.searchParams.delete(key);
-      params.set(key, value);
     }
   }
   for (const key of attributionKeys) url.searchParams.delete(key);

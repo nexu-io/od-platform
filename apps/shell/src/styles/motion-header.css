@@ -17,10 +17,9 @@
     height: 30px;
     padding: 0 12px 1px;
     border-radius: var(--motion-radius-step-9, 9px) !important;
-    border: 1px solid
-      color-mix(in srgb, var(--motion-black-friday-ink-light, currentColor) 18%, transparent);
-    background: var(--motion-black-friday-night, var(--od-color-surface));
-    color: var(--motion-black-friday-ink-light, var(--od-color-text));
+    border: 1px solid color-mix(in srgb, var(--od-color-text) 18%, transparent);
+    background: var(--od-color-surface);
+    color: var(--od-color-text);
     font-family: var(--motion-font-sans, var(--od-font-sans));
     font-size: var(--motion-text-md, 14px);
     font-weight: var(--motion-weight-medium, 500);
@@ -32,18 +31,18 @@
 
   .od-motion-pricing > svg {
     flex: none;
-    color: var(--motion-black-friday-peach, currentColor);
+    color: var(--od-color-accent);
   }
 
   .od-motion-pricing:hover {
-    border-color: var(--motion-black-friday-focus, currentColor);
+    border-color: var(--od-color-accent);
     box-shadow:
-      0 0 0 1px var(--motion-black-friday-focus, currentColor),
-      0 6px 18px color-mix(in srgb, var(--od-black-friday-glow) 24%, transparent);
+      0 0 0 1px var(--od-color-accent),
+      0 6px 18px color-mix(in srgb, var(--od-color-accent) 24%, transparent);
   }
 
   .od-motion-pricing:focus-visible {
-    outline: 1.5px solid var(--motion-black-friday-peach, currentColor);
+    outline: 1.5px solid var(--od-color-accent);
     outline-offset: 2px;
   }
 
@@ -56,12 +55,12 @@
     height: 15px;
     padding: 0 7px;
     border-radius: var(--motion-radius-sm, 4px);
-    background: linear-gradient(135deg, var(--od-black-friday-peach), var(--od-black-friday-amber));
+    background: var(--od-color-accent);
     box-shadow:
-      0 4px 12px color-mix(in srgb, var(--od-black-friday-glow) 24%, transparent),
-      0 0 0 1.5px var(--motion-black-friday-night, var(--od-color-surface));
+      0 4px 12px color-mix(in srgb, var(--od-color-accent) 24%, transparent),
+      0 0 0 1.5px var(--od-color-surface);
     pointer-events: none;
-    color: var(--od-black-friday-ember);
+    color: var(--od-color-surface);
     font-size: 9.5px;
     font-weight: 800;
     letter-spacing: 0.02em;
@@ -77,11 +76,11 @@
     height: 15px;
     padding-inline: 6px;
     border-radius: 999px;
-    background: linear-gradient(135deg, var(--od-black-friday-peach), var(--od-black-friday-amber));
+    background: var(--od-color-accent);
     box-shadow:
-      0 2px 8px color-mix(in srgb, var(--od-black-friday-glow) 28%, transparent),
+      0 2px 8px color-mix(in srgb, var(--od-color-accent) 28%, transparent),
       0 0 0 1.5px var(--motion-panel);
-    color: var(--od-black-friday-ember);
+    color: var(--od-color-surface);
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.01em;
@@ -125,7 +124,7 @@
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: var(--od-black-friday-focus);
+      background: var(--od-warning);
     }
   }
 

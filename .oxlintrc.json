@@ -58,7 +58,6 @@
           "error",
           {
             "allow": [
-              "openmotion.black-friday-banner.dismissed-on",
               "openmotion:tracking:device_id",
               "openmotion.auth.pending-draft.v1",
               "openmotion.studio.drafts.v1",

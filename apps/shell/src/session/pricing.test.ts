@@ -10,7 +10,7 @@ const base = {
   authHandoff: undefined,
   locale: "zh-CN",
   trackingProduct: "openmotion",
-  source: "bf_banner",
+  source: "banner",
   entryId,
   at,
 } as const;
@@ -35,7 +35,7 @@ describe("campaignPricingHref", () => {
     const url = new URL(
       campaignPricingHref({
         ...base,
-        attribution: { utmCampaign: "black_friday_2026" },
+        attribution: { utmCampaign: "winter" },
       })!,
     );
     expect(url.origin + url.pathname).toBe("https://open-design.ai/zh/pricing/");
@@ -46,14 +46,14 @@ describe("campaignPricingHref", () => {
       od_entry_at: "2026-11-22T00:00:00.000Z",
       utm_source: "openmotion",
       utm_medium: "banner",
-      utm_campaign: "black_friday_2026",
+      utm_campaign: "winter",
     });
   });
 
   it.each([
-    ["bf_banner", "banner"],
-    ["bf_hero", "hero"],
-    ["bf_hub", "model_hub"],
+    ["banner", "banner"],
+    ["hero", "hero"],
+    ["hub", "model_hub"],
     ["header_pricing", "header"],
     ["onetap", "onetap"],
   ] as const)("keeps the evergreen medium for %s", (source, medium) => {
