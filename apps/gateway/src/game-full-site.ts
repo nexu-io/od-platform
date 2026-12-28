@@ -1,3 +1,4 @@
+import { desktopNavigation, markDesktopPage, reserved } from "./desktop-privilege.ts";
 import {
   siteMount,
   serviceRoute,
@@ -31,6 +32,7 @@ const connectMs = 10_000;
 
 function endToEnd(message: IncomingMessage, isolate = false) {
   const skip = new Set([
+    ...reserved,
     "connection",
     "keep-alive",
     "proxy-connection",
@@ -372,6 +374,7 @@ function pipeGameResponse(
   passthrough: boolean,
   studio: ProductionSite["studio"],
   api: boolean,
+  desktop: boolean,
 ) {
   const status = incoming.statusCode ?? 502;
   const headers = endToEnd(incoming, isolate);
@@ -386,6 +389,7 @@ function pipeGameResponse(
     if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
       headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
   }
+  if (desktop) markDesktopPage(incoming, headers);
   response.writeHead(status, headers);
   response.flushHeaders();
   incoming.pipe(response);
@@ -540,6 +544,11 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
     const streaming = passthrough || !!service;
     const navigation = !service && !head && documentNavigation(request, origin, !!studio);
     const headers = gameHeaders(request, origin, !!head, ip, streaming, studio);
+    const desktop =
+      !!production?.desktop &&
+      navigation &&
+      (!!studio || resolved.cloudflareClient !== undefined) &&
+      desktopNavigation(request, headers, production.desktop);
     if (service) {
       response.setHeader("Cache-Control", "no-store");
       headers["x-od-request-id"] = log.requestId;
@@ -690,7 +699,7 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
       observation.headers();
       noteGameForward(response, reply, observation, product);
       response.sendDate = false;
-      pipeGameResponse(incoming, response, isolate, streaming, studio, !!service);
+      pipeGameResponse(incoming, response, isolate, streaming, studio, !!service, desktop);
     }
     if (head) {
       const disconnect = () => client.destroy();

@@ -521,3 +521,69 @@ it("preserves Studio rejection responses if warnings fail", async () => {
   }
   expect(warn).toHaveBeenCalledTimes(3);
 });
+
+it("requires Router verification and a Game declaration for desktop navigation", async () => {
+  const path = "/studio/create/image-edit";
+  const home = "<html>home</html>";
+  const body = "<html>studio</html>";
+  const name = "x-od-desktop-privilege";
+  vi.stubEnv("OD_DESKTOP_PRIVILEGE", "1");
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (req, res) => {
+      const content = req.url?.split("?", 1)[0] === "/studio/" ? home : body;
+      res
+        .writeHead(200, {
+          "content-type": "text/html",
+          "content-length": String(content.length),
+          "x-od-studio-shell": "v1",
+          ...(req.headers[name] && { [name]: req.headers[name] }),
+        })
+        .end(content);
+    },
+    studioSite.proxyChain,
+  );
+  const nav = {
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+    "user-agent": "OpenDesignNextTest/1.0.0 Electron/46.0.0",
+  };
+  const unsigned = await site.read(path, nav);
+  expect(unsigned.status).toBe(403);
+  expect(unsigned.headers[name]).toBeUndefined();
+  const spoof = await site.read(path, { ...signed(path), ...nav, [name]: "studio-v1" });
+  expect(spoof.headers[name]).toBeUndefined();
+  const result = await site.read(path, { ...signed(path), ...nav });
+  expect(result.headers[name]).toBe("studio-v1");
+  expect(result.body).toBe(body);
+  for (const target of [
+    "/studio/",
+    "/studio/?utm_source=desktop",
+    path + "?tab=library",
+    "/studio/design/relight",
+    "/studio/cinema/video-multi-shot",
+  ]) {
+    const proof = { ...signed(target), ...nav };
+    const reply = await site.read(target, proof);
+    expect(reply.headers["x-od-studio-shell"]).toBeUndefined();
+    expect(reply.headers[name]).toBe("studio-v1");
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect((await site.read(target, proof)).status).toBe(403);
+  }
+  for (const target of [
+    "/studio",
+    "/studio/?entry=1",
+    path + "?next=/editor",
+    "/studio/?project=a",
+    "/studio/media",
+    "/studio/editor/p1",
+    "/studio/assets",
+    "/studio/project",
+    "/studio/sound",
+    path + "/",
+    "/studio/auth/session",
+  ]) {
+    expect((await site.read(target, { ...signed(target), ...nav })).headers[name]).toBeUndefined();
+  }
+});

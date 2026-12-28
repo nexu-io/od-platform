@@ -63,6 +63,80 @@ redirects, cache hits and edge errors. Check there for exactly one header and re
 stronger existing policies. Removing a host stops the rollout but cannot clear
 an HSTS policy already cached by clients.
 
+### Desktop work pages
+
+Keep both sites off until the gateway, OpenGame and
+[OpenDesign desktop](https://github.com/nexu-io/open-design/pull/10173)
+agree on the routes below and each public exit has been verified separately.
+
+| Listener | Exact public homepage            | Required request path                                                                                                                                               |
+| -------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Apps     | `https://apps.open-design.ai/`   | Cloudflare → public ALB → Apps full-site gateway → OpenGame. Require the trusted two-hop chain and matching Cloudflare client report.                               |
+| Studio   | `https://open-design.ai/studio/` | Cloudflare → landing Router → Studio origin through Cloudflare and ALB → dedicated Studio gateway → OpenGame. Require a valid Router proof for the original target. |
+
+Both switches default off. Only production full-site relays with both mounts
+off accept `OD_DESKTOP_PRIVILEGE=1`. Strip both reserved fields in both
+directions even when disabled. Only this gateway issues the public header.
+OpenGame declares the ordinary homepage and these 18 exact work paths.
+Both layers allow each of utm_source, utm_medium, utm_campaign, utm_term
+and utm_content once, with nonempty ASCII unreserved values. Only work pages
+also accept `tab=library`. Reject other fields, duplicates and mode changes.
+
+| Apps                           | Studio                                |
+| ------------------------------ | ------------------------------------- |
+| `/create/text-to-image`        | `/studio/create/text-to-image`        |
+| `/create/image-edit`           | `/studio/create/image-edit`           |
+| `/create/remove-background`    | `/studio/create/remove-background`    |
+| `/create/image-blend`          | `/studio/create/image-blend`          |
+| `/create/relight`              | `/studio/create/relight`              |
+| `/create/text-to-video`        | `/studio/create/text-to-video`        |
+| `/create/image-to-video`       | `/studio/create/image-to-video`       |
+| `/create/video-camera-control` | `/studio/create/video-camera-control` |
+| `/create/video-multi-shot`     | `/studio/create/video-multi-shot`     |
+| `/design/text-to-image`        | `/studio/design/text-to-image`        |
+| `/design/image-edit`           | `/studio/design/image-edit`           |
+| `/design/remove-background`    | `/studio/design/remove-background`    |
+| `/design/image-blend`          | `/studio/design/image-blend`          |
+| `/design/relight`              | `/studio/design/relight`              |
+| `/cinema/text-to-video`        | `/studio/cinema/text-to-video`        |
+| `/cinema/image-to-video`       | `/studio/cinema/image-to-video`       |
+| `/cinema/video-camera-control` | `/studio/cinema/video-camera-control` |
+| `/cinema/video-multi-shot`     | `/studio/cinema/video-multi-shot`     |
+
+A single User-Agent containing versioned OpenDesign or OpenDesignNextTest and
+Electron tokens selects candidates only. Confirm both packaged clients first.
+Require a fresh GET document navigation, the trusted chain above, the configured
+Game upstream, 200 HTML and exactly one `X-OD-Studio-Shell: v1` from its renderer.
+Reject preloads, conditional requests, downloads, redirects, cache indicators,
+reserved request headers and upstream public markers. Preserve streaming and
+content negotiation. Only qualified replies get `X-OD-Desktop-Privilege: studio-v1`
+and no-store without validators or CDN overrides. The marker identifies the
+document, never authorizes a report. Home is entry evidence only. The client
+checks the current work path, signed grant, account, workspace, main frame,
+loader and fresh network response independently.
+
+#### Enable one site at a time
+
+1. Keep client acceptance closed. Obtain approval before deployment. Roll out
+   the stripping gateway with issuance off to **every** replica and exit first.
+   Check direct origins and alternate routes. Older relays can leak internal fields.
+2. Enable `APP_STUDIO_SHELL_DECLARATION=1` on Game. Confirm that only approved
+   shell responses have the internal declaration, direct responses never have
+   the public marker and no internal header reaches either site.
+3. Enable `OD_DESKTOP_PRIVILEGE=1` on the selected listener last. Bypass document
+   caches, purge stale variants and disable edge rewriting. Verify the Router,
+   CDN and final main frame for both languages and login states, including
+   errors, shares, previews, mixed versions and ordinary browsers. Enable client
+   acceptance only after validation. Repeat independently on the other site.
+
+#### Disable or roll back
+
+Revoke client acceptance and active grants first. Suppress the public marker
+at the edge. Disable gateway issuance on all affected replicas, then disable
+the Game declaration once neither site needs it. Purge stale variants and
+verify both exits before reverting any stripping gateway. Never mix an older
+gateway with an enabled Game declaration.
+
 ## Routing and cache behavior
 
 | Request                                                                                         | Result                                                                                                                                          |
