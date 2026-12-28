@@ -76,9 +76,11 @@ function immutableAsset(request: IncomingMessage, reply: IncomingMessage) {
   if (![200, 206, 304].includes(reply.statusCode ?? 0) || reply.headers["set-cookie"]) return false;
   const path = request.url?.split("?", 1)[0] ?? "";
   if (path.includes("..")) return false;
-  // Game copies unversioned epm-* media into the same directory as Vite output.
+  // Game copies unversioned epm-* media into editor-assets alongside Vite output; OpenTV emits fingerprinted Vite output under opentv-app/assets.
   const match =
-    /^\/studio\/editor-assets\/(?!epm-)[\w.-]+-(?:[\w-]{8}|[a-f0-9]{64})\.([a-z0-9]+)$/u.exec(path);
+    /^\/studio\/(?:editor-assets\/(?!epm-)|opentv-app\/assets\/)[\w.-]+-(?:[\w-]{8}|[a-f0-9]{64})\.([a-z0-9]+)$/u.exec(
+      path,
+    );
   const types = assetTypes.get(match?.[1] ?? "");
   if (!types) return false;
   const media = reply.headersDistinct["content-type"];
