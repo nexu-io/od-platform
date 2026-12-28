@@ -129,6 +129,55 @@ function options(shellDir: string, fingerprint: string): GatewayOptions {
   };
 }
 
+const design = "http://opendesign-api.open-design.svc.cluster.local";
+const tv = "http://opentv-api.open-design.svc.cluster.local";
+const fixedGame = "http://opengame-api.open-design.svc.cluster.local";
+
+it.each([
+  [design, tv, fixedGame],
+  [design, undefined, fixedGame],
+  [undefined, tv, fixedGame],
+  [undefined, undefined, overlay.service],
+  [
+    "http://opendesign-api.opendesign.svc.cluster.local",
+    "http://opentv-api.opentv.svc.cluster.local",
+    overlay.service,
+  ],
+  [tv, design, overlay.service],
+] as const)(
+  "selects Game on shared Test with Design=%s and OpenTV=%s",
+  (first, second, expected) => {
+    vi.stubEnv("OD_PROD_MOTION_MOUNT", "0");
+    vi.stubEnv("OD_PROD_GAME_MOUNT", "0");
+    vi.stubEnv("OD_DESIGN_UPSTREAM_URL", first);
+    vi.stubEnv("OD_OPENTV_UPSTREAM_URL", second);
+    expect(siteMount(readProductionSite()!)).toMatchObject({
+      exitOrigin: "https://apps.open-design.powerformer.net",
+      gameService: expected,
+    });
+  },
+);
+
+it("rejects invalid shared Test settings even with a Fixed Test upstream", () => {
+  vi.stubEnv("OD_DESIGN_UPSTREAM_URL", design);
+  vi.stubEnv("OD_OPENTV_UPSTREAM_URL", tv + "/api");
+  expect(readProductionSite).toThrow("OD_OPENTV_UPSTREAM_URL");
+  vi.stubEnv("OD_OPENTV_UPSTREAM_URL", tv);
+  vi.stubEnv("OD_TEST_SITE_HOST", new URL(productionOrigin).host);
+  expect(readProductionSite).toThrow("Invalid Test site settings");
+});
+
+it("keeps production Game pinned even with both Fixed Test upstreams", () => {
+  vi.stubEnv("OD_TEST_SITE_HOST", undefined);
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  vi.stubEnv("OD_DESIGN_UPSTREAM_URL", design);
+  vi.stubEnv("OD_OPENTV_UPSTREAM_URL", tv);
+  expect(siteMount(readProductionSite()!)).toMatchObject({
+    exitOrigin: productionOrigin,
+    gameService: "http://opengame-api.opengame.svc.cluster.local",
+  });
+});
+
 it("pins the separate Fixed Test host to passthrough-only mode in Test", async () => {
   const fixed = "open-design-all-in-one.open-design.powerformer.net";
   vi.stubEnv("OD_TEST_SITE_HOST", fixed);
@@ -145,9 +194,12 @@ it("pins the separate Fixed Test host to passthrough-only mode in Test", async (
   vi.stubEnv("OD_PROD_FULL_SITE", "0");
   expect(readProductionSite()).toMatchObject({ forward: false, motion: false, game: false });
   vi.stubEnv("OD_PROD_FULL_SITE", "1");
+  expect(siteMount(readProductionSite()!).gameService).toBe(fixedGame);
+  vi.stubEnv("OD_DESIGN_UPSTREAM_URL", design);
+  vi.stubEnv("OD_OPENTV_UPSTREAM_URL", tv);
   expect(siteMount(readProductionSite()!)).toMatchObject({
     exitOrigin: "https://" + fixed,
-    gameService: "http://opengame-api.open-design.svc.cluster.local",
+    gameService: fixedGame,
   });
   for (const [key, value] of [
     ["OD_PROD_MOTION_MOUNT", "1"],
