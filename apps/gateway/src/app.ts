@@ -1,3 +1,4 @@
+import { stripDesktopHeaders } from "./desktop-privilege.ts";
 import { cookieName, filterCookies, scopeCookies, rewriteLocation } from "./proxy-response.ts";
 import {
   mountLocation,
@@ -226,6 +227,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const oidc = gameOidc(options, timeoutMs);
   if (oidc) isolatedPrefixes.push(gameCookiePrefix);
   const app = new Hono<GatewayEnv>(options.gameSigning ? { getPath: gamePath } : {});
+  app.use(stripDesktopHeaders);
   if (options.responseHeaderHosts?.size)
     app.use(
       responseHeaders(

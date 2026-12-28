@@ -1,30 +1,23 @@
-import { createHash } from "node:crypto";
-import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
-import { buffer } from "node:stream/consumers";
-import { productionOrigin } from "../../../registry/production-site.ts";
+import type { MiddlewareHandler } from "hono";
+import type { IncomingMessage, OutgoingHttpHeaders } from "node:http";
 import { restrictCaching } from "./studio-passthrough.ts";
 
-export const privilegeHeader = "x-od-desktop-privilege";
+const shellHeader = "x-od-studio-shell";
+const privilegeHeader = "x-od-desktop-privilege";
 
+export const reserved = [shellHeader, privilegeHeader];
+
+export const stripDesktopHeaders: MiddlewareHandler = async (c, next) => {
+  for (const name of reserved) if (c.req.raw.headers.has(name)) c.req.raw.headers.delete(name);
+  await next();
+  for (const name of reserved) if (c.res.headers.has(name)) c.header(name, undefined);
+};
+
+const images = ["text-to-image", "image-edit", "remove-background", "image-blend", "relight"];
+const videos = ["text-to-video", "image-to-video", "video-camera-control", "video-multi-shot"];
 const workPaths = [
-  "/create/text-to-image",
-  "/create/image-edit",
-  "/create/remove-background",
-  "/create/image-blend",
-  "/create/relight",
-  "/create/text-to-video",
-  "/create/image-to-video",
-  "/create/video-camera-control",
-  "/create/video-multi-shot",
-  "/design/text-to-image",
-  "/design/image-edit",
-  "/design/remove-background",
-  "/design/image-blend",
-  "/design/relight",
-  "/cinema/text-to-video",
-  "/cinema/image-to-video",
-  "/cinema/video-camera-control",
-  "/cinema/video-multi-shot",
+  ...images.flatMap((id) => ["/create/" + id, "/design/" + id]),
+  ...videos.flatMap((id) => ["/create/" + id, "/cinema/" + id]),
 ];
 
 export function desktopPages(env: NodeJS.ProcessEnv, studioOrigin?: string) {
@@ -39,41 +32,48 @@ export function desktopPages(env: NodeJS.ProcessEnv, studioOrigin?: string) {
   )
     throw new Error("Invalid OD_DESKTOP_PRIVILEGE");
   const prefix = studioOrigin ? "/studio" : "";
-  const [url, home, work, extra] = (env.OD_DESKTOP_WORK_PAGES ?? "").split(",");
-  const digest = /^[a-f0-9]{64}$/u;
-  if (
-    url !== (studioOrigin ?? productionOrigin) + prefix + "/" ||
-    !home ||
-    !digest.test(home) ||
-    !work ||
-    !digest.test(work) ||
-    extra !== undefined
-  )
-    throw new Error("Invalid OD_DESKTOP_WORK_PAGES");
-  const pages = new Map([[prefix + "/", home]]);
-  for (const path of workPaths) pages.set(prefix + path, work);
-  return pages;
+  return new Set([prefix + "/", ...workPaths.map((path) => prefix + path)]);
 }
 
-export function desktopTemplate(
+function allowedTarget(target: string, pages: ReadonlySet<string>) {
+  const [path, query, extra] = target.split("?");
+  if (extra !== undefined || !path || !pages.has(path)) return false;
+  const seen = new Set<string>();
+  for (const pair of query?.split("&") ?? []) {
+    const key = pair.slice(0, pair.indexOf("="));
+    if (
+      seen.has(key) ||
+      !(
+        /^utm_(?:source|medium|campaign|term|content)=[\w.~-]+$/u.test(pair) ||
+        (!path.endsWith("/") && pair === "tab=library")
+      )
+    )
+      return false;
+    seen.add(key);
+  }
+  return true;
+}
+
+export function desktopNavigation(
   request: IncomingMessage,
   headers: OutgoingHttpHeaders,
-  pages: ReadonlyMap<string, string>,
-  trustedNavigation: boolean,
+  pages: ReadonlySet<string>,
 ) {
-  delete headers[privilegeHeader];
-  const digest = pages.get(request.url?.split("?", 1)[0] ?? "");
-  if (
-    !trustedNavigation ||
-    request.method !== "GET" ||
-    !digest ||
-    request.headersDistinct.accept?.length !== 1 ||
-    !headers.accept ||
-    !headers["sec-fetch-dest"] ||
-    !headers["sec-fetch-mode"] ||
-    request.headers["cache-control"]?.toLowerCase().includes("only-if-cached") ||
-    [
-      privilegeHeader,
+  const ua = request.headers["user-agent"] ?? "";
+  return (
+    request.method === "GET" &&
+    request.headersDistinct["user-agent"]?.length === 1 &&
+    !!headers["user-agent"] &&
+    /(?:^| )OpenDesign(?:NextTest)?\/\d+\.\d+\.\d+(?:-[\w.-]+)?(?: |$)/u.test(ua) &&
+    /(?:^| )Electron\/\d+\.\d+\.\d+(?:-beta\.\d+)?(?: |$)/u.test(ua) &&
+    allowedTarget(request.url ?? "", pages) &&
+    request.headersDistinct.accept?.length === 1 &&
+    !!headers.accept &&
+    !!headers["sec-fetch-dest"] &&
+    !!headers["sec-fetch-mode"] &&
+    !request.headers["cache-control"]?.toLowerCase().includes("only-if-cached") &&
+    ![
+      ...reserved,
       "if-match",
       "if-none-match",
       "if-modified-since",
@@ -83,28 +83,24 @@ export function desktopTemplate(
       "sec-purpose",
       "purpose",
     ].some((name) => request.headers[name] !== undefined)
-  )
-    return;
-  headers["accept-encoding"] = "identity";
-  headers["cache-control"] = "no-cache, no-store";
-  return digest;
+  );
 }
 
-export function sendDesktopPage(
-  reply: IncomingMessage,
-  response: ServerResponse,
-  headers: OutgoingHttpHeaders,
-  digest: string,
-) {
+export function markDesktopPage(reply: IncomingMessage, headers: OutgoingHttpHeaders) {
   const type = reply.headersDistinct["content-type"];
-  const size = Number(reply.headers["content-length"]);
+  const shell = reply.headersDistinct[shellHeader];
   if (
     reply.statusCode !== 200 ||
+    shell?.length !== 1 ||
+    shell[0] !== "v1" ||
+    reply.headers.connection
+      ?.split(",")
+      .some((token) => token.trim().toLowerCase() === shellHeader) ||
     !headers["content-type"] ||
-    !headers["content-length"] ||
     type?.length !== 1 ||
     !/^text\/html(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/iu.test(type[0]!) ||
-    !(size > 0 && size <= 1024 * 1024) ||
+    (reply.headers["content-length"] !== undefined &&
+      (!headers["content-length"] || Number(reply.headers["content-length"]) === 0)) ||
     [
       privilegeHeader,
       "age",
@@ -113,27 +109,16 @@ export function sendDesktopPage(
       "x-cache",
       "x-cache-hits",
       "warning",
-      "content-encoding",
       "content-disposition",
       "content-range",
       "location",
       "refresh",
-      "transfer-encoding",
     ].some((name) => reply.headers[name] !== undefined)
   )
-    return false;
-  void buffer(reply)
-    .then((body) => {
-      if (response.destroyed) return;
-      if (body.length === size && createHash("sha256").update(body).digest("hex") === digest) {
-        restrictCaching(headers);
-        delete headers.etag;
-        delete headers.expires;
-        delete headers["last-modified"];
-        headers[privilegeHeader] = "studio-v1";
-      }
-      response.writeHead(200, headers).end(body);
-    })
-    .catch(() => response.destroy());
-  return true;
+    return;
+  restrictCaching(headers);
+  delete headers.etag;
+  delete headers.expires;
+  delete headers["last-modified"];
+  headers[privilegeHeader] = "studio-v1";
 }

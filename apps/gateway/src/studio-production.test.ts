@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -522,20 +522,12 @@ it("preserves Studio rejection responses if warnings fail", async () => {
   expect(warn).toHaveBeenCalledTimes(3);
 });
 
-it("requires Router verification and site-specific desktop shell pins", async () => {
+it("requires Router verification and a Game declaration for desktop navigation", async () => {
   const path = "/studio/create/image-edit";
   const home = "<html>home</html>";
-  const homePin = createHash("sha256").update(home).digest("hex");
   const body = "<html>studio</html>";
-  const pin = createHash("sha256").update(body).digest("hex");
   const name = "x-od-desktop-privilege";
   vi.stubEnv("OD_DESKTOP_PRIVILEGE", "1");
-  vi.stubEnv("OD_DESKTOP_WORK_PAGES", ["https://apps.open-design.ai/", homePin, pin].join(","));
-  expect(readProductionSite).toThrow("OD_DESKTOP_WORK_PAGES");
-  vi.stubEnv(
-    "OD_DESKTOP_WORK_PAGES",
-    [studioSite.publicOrigin + "/studio/", homePin, pin].join(","),
-  );
   using site = await productionFixture(
     flags,
     undefined,
@@ -545,13 +537,18 @@ it("requires Router verification and site-specific desktop shell pins", async ()
         .writeHead(200, {
           "content-type": "text/html",
           "content-length": String(content.length),
+          "x-od-studio-shell": "v1",
           ...(req.headers[name] && { [name]: req.headers[name] }),
         })
         .end(content);
     },
     studioSite.proxyChain,
   );
-  const nav = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+  const nav = {
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+    "user-agent": "OpenDesignNextTest/1.0.0 Electron/46.0.0",
+  };
   const unsigned = await site.read(path, nav);
   expect(unsigned.status).toBe(403);
   expect(unsigned.headers[name]).toBeUndefined();
@@ -562,19 +559,23 @@ it("requires Router verification and site-specific desktop shell pins", async ()
   expect(result.body).toBe(body);
   for (const target of [
     "/studio/",
-    "/studio/?entry=1",
-    path + "?next=/editor",
+    "/studio/?utm_source=desktop",
+    path + "?tab=library",
     "/studio/design/relight",
     "/studio/cinema/video-multi-shot",
   ]) {
     const proof = { ...signed(target), ...nav };
     const reply = await site.read(target, proof);
+    expect(reply.headers["x-od-studio-shell"]).toBeUndefined();
     expect(reply.headers[name]).toBe("studio-v1");
     expect(reply.headers["cache-control"]).toBe("no-store");
     expect((await site.read(target, proof)).status).toBe(403);
   }
   for (const target of [
     "/studio",
+    "/studio/?entry=1",
+    path + "?next=/editor",
+    "/studio/?project=a",
     "/studio/media",
     "/studio/editor/p1",
     "/studio/assets",

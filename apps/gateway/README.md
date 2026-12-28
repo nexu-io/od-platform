@@ -74,18 +74,13 @@ agree on the routes below and each public exit has been verified separately.
 | Apps     | `https://apps.open-design.ai/`   | Cloudflare → public ALB → Apps full-site gateway → OpenGame. Require the trusted two-hop chain and matching Cloudflare client report.                               |
 | Studio   | `https://open-design.ai/studio/` | Cloudflare → landing Router → Studio origin through Cloudflare and ALB → dedicated Studio gateway → OpenGame. Require a valid Router proof for the original target. |
 
-Platform owns two persistent startup settings. With `OD_DESKTOP_PRIVILEGE`
-absent or `0`, the gateway ignores `OD_DESKTOP_WORK_PAGES` and preserves existing
-forwarding, including untrusted header values. Only a production full-site
-relay with both product mounts off accepts `1`. Set
-`OD_DESKTOP_WORK_PAGES=<public homepage>,<home SHA-256>,<work SHA-256>`
-with the exact URL above and two 64-digit lowercase hex digests, in that
-order, without spaces. There are no defaults. Pin the homepage independently
-from the shared work template. A different template receives no marker.
-
-The work digest applies only to these OpenGame catalog paths. Compare raw
-paths exactly, ignoring the query for lookup. The existing navigation filter
-still excludes downloads and raw responses. Never log query values.
+Both switches default off. Only production full-site relays with both mounts
+off accept `OD_DESKTOP_PRIVILEGE=1`. Strip both reserved fields in both
+directions even when disabled. Only this gateway issues the public header.
+OpenGame declares the ordinary homepage and these 18 exact work paths.
+Both layers allow each of utm_source, utm_medium, utm_campaign, utm_term
+and utm_content once, with nonempty ASCII unreserved values. Only work pages
+also accept `tab=library`. Reject other fields, duplicates and mode changes.
 
 | Apps                           | Studio                                |
 | ------------------------------ | ------------------------------------- |
@@ -108,63 +103,39 @@ still excludes downloads and raw responses. Never log query values.
 | `/cinema/video-camera-control` | `/studio/cinema/video-camera-control` |
 | `/cinema/video-multi-shot`     | `/studio/cinema/video-multi-shot`     |
 
-An enabled relay strips all request and upstream copies of
-`X-OD-Desktop-Privilege`, including upgrades. An existing copy on either side
-disqualifies the response. Only an exact top-level GET navigation with HTML
-accepted can qualify. The relay asks for an uncached identity response and
-checks all bytes before sending exactly one `X-OD-Desktop-Privilege: studio-v1`.
-Conditional requests, preloads, cache indicators, redirects, downloads and
-template mismatches receive no marker.
+A single User-Agent containing versioned OpenDesign or OpenDesignNextTest and
+Electron tokens selects candidates only. Confirm both packaged clients first.
+Require a fresh GET document navigation, the trusted chain above, the configured
+Game upstream, 200 HTML and exactly one `X-OD-Studio-Shell: v1` from its renderer.
+Reject preloads, conditional requests, downloads, redirects, cache indicators,
+reserved request headers and upstream public markers. Preserve streaming and
+content negotiation. Only qualified replies get `X-OD-Desktop-Privilege: studio-v1`
+and no-store without validators or CDN overrides. The marker identifies the
+document, never authorizes a report. Home is entry evidence only. The client
+checks the current work path, signed grant, account, workspace, main frame,
+loader and fresh network response independently.
 
 #### Enable one site at a time
 
-1. Keep desktop acceptance closed. Obtain owner and company approval before
-   deploying or changing any live setting. Record the site, gateway revision,
-   both reviewed template digests, edge rules and matching signed client policy.
-2. **OpenGame** must supply a stable, isolated work page with trusted scripts
-   and separate user content, previews and shares. Review the actual release
-   artifact and compute SHA-256 over its exact unencoded HTML bytes. Require
-   status 200, one `text/html` field (optional UTF-8 charset), fixed length
-   from 1 byte to 1 MiB and no transformations. Re-review every template change.
-3. **Cloudflare** must enforce HTTPS and the original host and target, reject
-   client-supplied markers, bypass all document caches and purge stale variants.
-   Verify that alternate origins, workers, redirects and error pages cannot add
-   or replay a marker. Disable HTML rewriting. **Studio Router** must also sign
-   the original request, preserve navigation metadata, avoid redirect following
-   and caching, and pass only a single valid gateway marker on the exact route.
-4. With the client still closed, configure both approved pins and switch on that
-   site's gateway, then restart its replicas. Repeat fresh main-frame loads at
-   the homepage and every work URL, with and without a query. Inspect raw headers and the decoded body. Require
-   the reviewed digest, one HTML field, exactly one marker,
-   `Cache-Control: no-store`, no validators or CDN overrides and no cache hits. Confirm the
-   other site remains unchanged.
-5. Check forged and repeated fields, unlisted paths, frames, HEAD,
-   conditional requests, cached replies, redirects, errors and a changed
-   template in controlled fixtures. Require zero markers. On Studio also
-   verify unsigned and replayed Router requests fail. Stop on any discrepancy.
-6. Allow desktop acceptance for that site only after verifying signed admission,
-   the active account and workspace, and the final network response bound to
-   the original request, window, main frame, loader, partition and URL. Reject
-   cached, service-worker-controlled, synthetic or unverifiable documents.
-   Repeat the checks independently for the other site.
-
-The marker identifies a reviewed shell. The homepage is an entry point only.
-Never add it to `privilegedDocuments` or grant reports or other native abilities
-there. The signed `reportDocuments` policy can cover up to 36 work URLs.
-On same-document navigation, keep the evidence bound to the same loader and
-main frame. Recheck the current path on every report, close the channel when
-leaving the list and allow reopening on return. Discard evidence on reload,
-document replacement, account change or crash. The desktop must verify task
-completion separately.
+1. Keep client acceptance closed. Obtain approval before deployment. Roll out
+   the stripping gateway with issuance off to **every** replica and exit first.
+   Check direct origins and alternate routes. Older relays can leak internal fields.
+2. Enable `APP_STUDIO_SHELL_DECLARATION=1` on Game. Confirm that only approved
+   shell responses have the internal declaration, direct responses never have
+   the public marker and no internal header reaches either site.
+3. Enable `OD_DESKTOP_PRIVILEGE=1` on the selected listener last. Bypass document
+   caches, purge stale variants and disable edge rewriting. Verify the Router,
+   CDN and final main frame for both languages and login states, including
+   errors, shares, previews, mixed versions and ordinary browsers. Enable client
+   acceptance only after validation. Repeat independently on the other site.
 
 #### Disable or roll back
 
-Revoke desktop acceptance for the site first and invalidate active grants.
-Suppress the marker at the edge, set `OD_DESKTOP_PRIVILEGE=0` or unset it,
-remove both pins and restart all affected replicas. Purge any stale variants.
-Verify the public response has no marker and the desktop rejects the page
-even with an injected header. The gateway change can then be reverted alone.
-Keep acceptance closed throughout a rollback or template replacement.
+Revoke client acceptance and active grants first. Suppress the public marker
+at the edge. Disable gateway issuance on all affected replicas, then disable
+the Game declaration once neither site needs it. Purge stale variants and
+verify both exits before reverting any stripping gateway. Never mix an older
+gateway with an enabled Game declaration.
 
 ## Routing and cache behavior
 

@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createGateway } from "./app.ts";
+import { gzipSync } from "node:zlib";
 import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,17 +12,22 @@ import { productionOrigin } from "../../../registry/production-site.ts";
 import { desktopPages } from "./desktop-privilege.ts";
 
 const path = "/create/text-to-image";
-const home = "<html>home</html>";
-const homeDigest = createHash("sha256").update(home).digest("hex");
-const root = productionOrigin + "/";
 const body = "<html>workspace</html>";
-const digest = createHash("sha256").update(body).digest("hex");
-const page = [root, homeDigest, digest].join(",");
+const shell = "x-od-studio-shell";
 const name = "x-od-desktop-privilege";
 const flags = { forward: true, motion: false, game: false };
 const edge = { "x-forwarded-for": client + ", 172.64.32.10", "cf-connecting-ip": client };
-const navigation = { ...edge, "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
-const html = { "content-type": "text/html; charset=utf-8", "content-length": String(body.length) };
+const navigation = {
+  ...edge,
+  "user-agent": "Chrome/150.0 OpenDesign/1.0.0-beta.4 Electron/46.0.0-beta.7 Safari/537.36",
+  "sec-fetch-dest": "document",
+  "sec-fetch-mode": "navigate",
+};
+const html = {
+  [shell]: "v1",
+  "content-type": "text/html; charset=utf-8",
+  "content-length": String(body.length),
+};
 
 function relay(handler: Parameters<typeof productionFixture>[2]) {
   return productionFixture(flags, undefined, handler, studioSite.proxyChain);
@@ -35,65 +41,78 @@ function serve(_: IncomingMessage, res: ServerResponse) {
 
 function enable() {
   vi.stubEnv("OD_DESKTOP_PRIVILEGE", "1");
-  vi.stubEnv("OD_DESKTOP_WORK_PAGES", page);
 }
 
-it.each([undefined, "0"])("preserves existing passthrough when disabled (%s)", async (value) => {
-  vi.stubEnv("OD_DESKTOP_PRIVILEGE", value);
-  vi.stubEnv("OD_DESKTOP_WORK_PAGES", "invalid");
-  const original = {
-    [name]: "untrusted",
-    "cache-control": "private",
-    "accept-encoding": "gzip",
-    "if-none-match": "old",
-  };
-  const seen: IncomingMessage["headers"][] = [];
-  using site = await relay((req, res) => {
-    seen.push(req.headers);
-    res
-      .writeHead(req.url === path ? 200 : 302, {
-        ...html,
-        [name]: req.headers[name],
+it.each([undefined, "0", "1"])(
+  "strips reserved fields while preserving ordinary HTTP semantics (%s)",
+  async (value) => {
+    vi.stubEnv("OD_DESKTOP_PRIVILEGE", value);
+    const ordinary = {
+      "cache-control": "private",
+      "accept-encoding": "gzip",
+      "if-none-match": "old",
+    };
+    const original = { ...ordinary, [name]: "untrusted", [shell]: "v1" };
+    using site = await relay((req, res) => {
+      expect(req.headers).toMatchObject(ordinary);
+      expect(req.headers[name] ?? req.headers[shell]).toBeUndefined();
+      res
+        .writeHead(req.url === path ? 200 : 302, {
+          ...html,
+          [name]: "studio-v1",
+          "cache-control": "private",
+          "cdn-cache-control": "public",
+          etag: "old",
+          "last-modified": "yesterday",
+          ...(req.url !== path && { location: path }),
+        })
+        .end(body);
+    });
+    for (const url of [path, "/login"]) {
+      const reply = await site.read(url, { ...navigation, ...original });
+      expect(reply.status).toBe(url === path ? 200 : 302);
+      expect(reply.data).toEqual(Buffer.from(body));
+      expect(reply.headers[name] ?? reply.headers[shell]).toBeUndefined();
+      expect(reply.headers).toMatchObject({
         "cache-control": "private",
         "cdn-cache-control": "public",
         etag: "old",
         "last-modified": "yesterday",
-        ...(req.url !== path && { location: path }),
-      })
-      .end(body);
-  });
-  for (const url of [path, "/login"]) {
-    const reply = await site.read(url, { ...navigation, ...original });
-    expect(reply.status).toBe(url === path ? 200 : 302);
-    expect(reply.data).toEqual(Buffer.from(body));
-    expect(reply.headers).toMatchObject({
-      ...html,
-      [name]: "untrusted",
-      "cache-control": "private",
-      "cdn-cache-control": "public",
-      etag: "old",
-      "last-modified": "yesterday",
-      ...(url !== path && { location: path }),
-    });
+        ...(url !== path && { location: path }),
+      });
+    }
+  },
+);
+
+it("keeps ordinary navigations and mixed versions unmarked", async () => {
+  for (const enabled of ["0", "1"]) {
+    vi.stubEnv("OD_DESKTOP_PRIVILEGE", enabled);
+    using site = await relay((req, res) =>
+      res
+        .writeHead(200, {
+          "content-type": "text/html",
+          "cache-control": "private",
+          ...(req.url === path && { [shell]: "v1" }),
+        })
+        .end(body),
+    );
+    for (const agent of [
+      "Chrome/120",
+      "Electron/46.0.0",
+      "OpenDesign/1.0.0",
+      "",
+      navigation["user-agent"],
+    ]) {
+      const target = agent === navigation["user-agent"] && enabled === "1" ? "/" : path;
+      const reply = await site.read(target, { ...navigation, "user-agent": agent });
+      expect(reply.headers[name] ?? reply.headers[shell]).toBeUndefined();
+      expect(reply.headers["cache-control"]).toBe("private");
+      expect(reply.body).toBe(body);
+    }
   }
-  expect(seen).toMatchObject([original, original]);
 });
 
-it("strips both directions outside the media route, even on a redirect", async () => {
-  enable();
-  const seen: string[][] = [];
-  using site = await relay((req, res) => {
-    seen.push(req.headersDistinct[name] ?? []);
-    res.writeHead(302, { location: path, [name]: ["studio-v1", "duplicate"] }).end();
-  });
-  const result = await site.read("/login", { ...navigation, [name]: "studio-v1" });
-  expect(result.status).toBe(302);
-  expect(result.headers.location).toBe(path);
-  expect(result.headers[name]).toBeUndefined();
-  expect(seen).toEqual([[]]);
-});
-
-it("issues one fresh marker only after matching the complete pinned document", async () => {
+it("issues one fresh marker for a declared shell without changing request negotiation", async () => {
   enable();
   const seen: IncomingMessage["headers"][] = [];
   using site = await relay((req, res) => {
@@ -111,14 +130,17 @@ it("issues one fresh marker only after matching the complete pinned document", a
       })
       .end(body);
   });
-  const req = site.start(path, navigation);
+  const req = site.start(path, {
+    ...navigation,
+    "accept-encoding": "br",
+    "cache-control": "no-cache",
+  });
   const received = once(req, "response");
   req.end();
   const [reply] = (await received) as [IncomingMessage];
   reply.resume();
-  expect(seen).toMatchObject([
-    { "accept-encoding": "identity", "cache-control": "no-cache, no-store" },
-  ]);
+  expect(seen).toMatchObject([{ "accept-encoding": "br", "cache-control": "no-cache" }]);
+  expect(reply.headersDistinct[shell]).toBeUndefined();
   expect(reply.headersDistinct[name]).toEqual(["studio-v1"]);
   expect(reply.headers["cache-control"]).toBe("no-store");
   for (const key of [
@@ -133,13 +155,13 @@ it("issues one fresh marker only after matching the complete pinned document", a
   expect((await site.read(path, edge)).headers[name]).toBeUndefined();
 });
 
-it.each([name, "accept", "sec-fetch-mode", "sec-fetch-dest"])(
+it.each([name, shell, "user-agent", "accept", "sec-fetch-mode", "sec-fetch-dest"])(
   "rejects duplicate %s request fields",
   async (field) => {
     enable();
     const seen: string[][] = [];
     using site = await relay((req, res) => {
-      seen.push(req.headersDistinct[name] ?? []);
+      seen.push(req.headersDistinct[name] ?? req.headersDistinct[shell] ?? []);
       res.writeHead(200, html).end(body);
     });
     const req = site.start(path, navigation);
@@ -157,6 +179,10 @@ it.each([name, "accept", "sec-fetch-mode", "sec-fetch-dest"])(
 it.each([
   { [name]: "studio-v1" },
   { [name]: ["first", "second, studio-v1"], "X-OD-Desktop-Privilege": "third" },
+  { [shell]: ["v1", "v1"] },
+  { [shell]: "v1, v1" },
+  { [shell]: "V1" },
+  { connection: shell },
   { age: "0" },
   { "cache-status": "proxy; hit" },
   { "cf-cache-status": "HIT" },
@@ -183,45 +209,63 @@ it("does not promote an edge fallback or a direct relay", async () => {
   ).toBeUndefined();
 });
 
-it.each(["", "/studio"])("pins only the homepage and 18 catalog paths under '%s'", (prefix) => {
+it.each(["", "/studio"])("allows only the homepage and 18 catalog paths under '%s'", (prefix) => {
   const origin = prefix ? studioSite.publicOrigin : productionOrigin;
   const pages = desktopPages(
     {
       OD_PROD_FULL_SITE: "1",
       OD_DEPLOYMENT_ENV: "prod",
       OD_DESKTOP_PRIVILEGE: "1",
-      OD_DESKTOP_WORK_PAGES: [origin + prefix + "/", homeDigest, digest].join(","),
     },
     prefix ? origin : undefined,
   );
   const images = ["text-to-image", "image-edit", "remove-background", "image-blend", "relight"];
   const videos = ["text-to-video", "image-to-video", "video-camera-control", "video-multi-shot"];
-  const expected = new Map([[prefix + "/", homeDigest]]);
-  for (const scene of [...images, ...videos]) expected.set(prefix + "/create/" + scene, digest);
-  for (const scene of images) expected.set(prefix + "/design/" + scene, digest);
-  for (const scene of videos) expected.set(prefix + "/cinema/" + scene, digest);
+  const expected = new Set([prefix + "/"]);
+  for (const scene of [...images, ...videos]) expected.add(prefix + "/create/" + scene);
+  for (const scene of images) expected.add(prefix + "/design/" + scene);
+  for (const scene of videos) expected.add(prefix + "/cinema/" + scene);
   expect(pages).toEqual(expected);
 });
 
-it("checks homepage and work page bytes independently and ignores query values", async () => {
+it("keeps the body streaming and accepts localized and compressed declarations", async () => {
   enable();
-  let content = home;
-  using site = await relay((_, res) => {
-    res.writeHead(200, { ...html, "content-length": content.length }).end(content);
+  const data = gzipSync(body);
+  let finish: () => void;
+  using site = await relay((req, res) => {
+    if (req.url === path) {
+      res.writeHead(200, { [shell]: "v1", "content-type": "text/html" });
+      finish = () => res.end("x".repeat(1024 * 1024 + 1));
+      res.write("first");
+    } else
+      res
+        .writeHead(200, { ...html, "content-length": data.length, "content-encoding": "gzip" })
+        .end(data);
   });
+  const req = site.start(path, navigation);
+  const received = once(req, "response");
+  req.end();
+  const [reply] = (await received) as [IncomingMessage];
+  expect(reply.headers[name]).toBe("studio-v1");
+  expect(String((await once(reply, "data"))[0])).toBe("first");
+  const ended = once(reply, "end");
+  finish!();
+  await ended;
   for (const url of [
     "/",
-    "/?next=/project",
-    path,
-    path + "?next=/",
+    "/?utm_source=desktop&utm_term=one",
+    path + "?tab=library",
     "/design/relight",
     "/cinema/image-to-video",
   ]) {
-    const homepage = url.split("?", 1)[0] === "/";
-    content = homepage ? home : body;
-    expect((await site.read(url, navigation)).headers[name]).toBe("studio-v1");
-    content = homepage ? body : home;
-    expect((await site.read(url, navigation)).headers[name]).toBeUndefined();
+    const result = await site.read(url, {
+      ...navigation,
+      "accept-encoding": "gzip",
+      "accept-language": "zh-CN",
+    });
+    expect(result.headers[name]).toBe("studio-v1");
+    expect(result.headers["content-encoding"]).toBe("gzip");
+    expect(result.data).toEqual(data);
   }
 });
 
@@ -229,6 +273,17 @@ it("withholds privilege outside an exact work page navigation", async () => {
   enable();
   using site = await relay(serve);
   for (const url of [
+    "/?project=a",
+    "/?session=a",
+    "/?page=game",
+    "/?embed=1",
+    "/?tab=library",
+    "/?unknown",
+    "/?utm_source=a&utm_source=b",
+    path + "?next=/editor",
+    path + "?tab=library&project=a",
+    path + "?%74ab=library",
+    path + "?utm_content=a?x",
     "/media",
     "/assets",
     "/sound",
@@ -258,6 +313,7 @@ it("withholds privilege outside an exact work page navigation", async () => {
     expect((await site.read(url, navigation)).headers[name]).toBeUndefined();
   }
   for (const [key, value] of [
+    [shell, "v1"],
     [name, "studio-v1"],
     [name, "studio-v1, studio-v1"],
     ["if-match", "*"],
@@ -283,7 +339,7 @@ it("withholds privilege outside an exact work page navigation", async () => {
     expect((await site.read(path, navigation, method)).headers[name]).toBeUndefined();
 });
 
-it("rejects redirects, errors, ambiguous HTML, downloads and unpinned bodies", async () => {
+it("rejects redirects, errors, ambiguous HTML, downloads and empty bodies", async () => {
   enable();
   let status = 200;
   let extra: Record<string, string | string[]> = {};
@@ -300,43 +356,19 @@ it("rejects redirects, errors, ambiguous HTML, downloads and unpinned bodies", a
     { "content-type": ["text/html", "text/html"] },
     { "content-type": "text/html, text/plain" },
     { "content-disposition": "attachment" },
-    { "content-encoding": "gzip" },
+
     { "content-range": "bytes 0-21/50" },
     { location: "/login" },
     { refresh: "0;url=/login" },
   ])
     await check();
-  extra = {};
-  content = "x".repeat(body.length);
+  extra = { "content-length": "0" };
+  content = "";
   await check();
 });
 
-it("rejects invalid switches, hosts, paths and pins", () => {
-  const env = {
-    OD_PROD_FULL_SITE: "1",
-    OD_DEPLOYMENT_ENV: "prod",
-    OD_DESKTOP_PRIVILEGE: "1",
-    OD_DESKTOP_WORK_PAGES: page,
-  };
-  for (const value of [
-    undefined,
-    "",
-    page + "," + page,
-    page + "=",
-    page.slice(0, -1),
-    page.replace(root, root + "media"),
-    page.replace(root, root + "studio/"),
-    page.replace(root, root + "?share"),
-    page.replace(root, root + "#preview"),
-    page.replace(homeDigest, ""),
-    page.replace(homeDigest, homeDigest.toUpperCase()),
-    page.replace(digest, ""),
-    page.replace("," + digest, ""),
-    page.replace(productionOrigin, "https://other.test"),
-  ])
-    expect(() => desktopPages({ ...env, OD_DESKTOP_WORK_PAGES: value })).toThrow(
-      "OD_DESKTOP_WORK_PAGES",
-    );
+it("rejects invalid switches and unsupported deployments", () => {
+  const env = { OD_PROD_FULL_SITE: "1", OD_DEPLOYMENT_ENV: "prod", OD_DESKTOP_PRIVILEGE: "1" };
   for (const change of [
     { OD_DESKTOP_PRIVILEGE: "true" },
     { OD_PROD_FULL_SITE: "0" },
@@ -347,33 +379,12 @@ it("rejects invalid switches, hosts, paths and pins", () => {
     expect(() => desktopPages({ ...env, ...change })).toThrow("OD_DESKTOP_PRIVILEGE");
 });
 
-it.each([
-  { kind: "chunked", content: body },
-  { kind: "empty", content: "" },
-  { kind: "oversized", content: "x".repeat(1024 * 1024 + 1) },
-])("passes through a pinned $kind response without a marker", async ({ kind, content }) => {
-  enable();
-  vi.stubEnv(
-    "OD_DESKTOP_WORK_PAGES",
-    [root, homeDigest, createHash("sha256").update(content).digest("hex")].join(","),
-  );
-  using site = await relay((_, res) => {
-    res.setHeader("content-type", "text/html");
-    if (kind === "chunked") res.write(content);
-    else res.setHeader("content-length", content.length);
-    res.end(kind === "chunked" ? undefined : content);
-  });
-  const reply = await site.read(path, navigation);
-  expect(reply.headers[name]).toBeUndefined();
-  expect(reply.body).toBe(content);
-});
-
-it("strips both sides of a WebSocket upgrade", async () => {
-  enable();
+it.each(["0", "1"])("strips both sides of a WebSocket upgrade (%s)", async (value) => {
+  vi.stubEnv("OD_DESKTOP_PRIVILEGE", value);
   using site = await relay(undefined);
   const seen: string[][] = [];
   site.upstreamServer.on("upgrade", (incoming, socket) => {
-    seen.push(incoming.headersDistinct[name] ?? []);
+    seen.push(incoming.headersDistinct[name] ?? incoming.headersDistinct[shell] ?? []);
     socket.write(
       [
         "HTTP/1.1 101 Switching Protocols",
@@ -381,6 +392,7 @@ it("strips both sides of a WebSocket upgrade", async () => {
         "Upgrade: websocket",
         "X-OD-Desktop-Privilege: studio-v1",
         name + ": duplicate",
+        shell + ": v1",
         "",
         "",
       ].join("\r\n"),
@@ -392,11 +404,26 @@ it("strips both sides of a WebSocket upgrade", async () => {
     connection: "Upgrade",
     upgrade: "websocket",
     [name]: "fake",
+    [shell]: "fake",
   });
   const received = once(request, "upgrade");
   request.end();
   const [reply, socket] = await received;
   socket.destroy();
   expect(seen).toEqual([[]]);
-  expect(reply.headersDistinct[name]).toBeUndefined();
+  expect(reply.headersDistinct[name] ?? reply.headersDistinct[shell]).toBeUndefined();
+});
+
+it("also strips reserved fields on the product API proxy", async () => {
+  const headers = { [name]: "studio-v1", [shell]: "v1" };
+  const app = createGateway({
+    registry: { products: [{ name: "game", serviceUrl: "http://game.internal:3000" }] },
+    fetch: async (req) => {
+      expect(req.headers.has(name) || req.headers.has(shell)).toBe(false);
+      return new Response(body, { headers });
+    },
+  });
+  const reply = await app.request("/api/game/items", { headers });
+  expect(await reply.text()).toBe(body);
+  expect(reply.headers.has(name) || reply.headers.has(shell)).toBe(false);
 });
