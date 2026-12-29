@@ -366,7 +366,7 @@ it.each([
   ["GET", "/studio/opentv-app/assets/DMSerifText-Regular-RZDsWePl.ttf", 200, "font/ttf"],
   ["GET", "/studio/opentv-app/assets/opentv-api-B1-n65XX.js", 304, undefined],
 ] as const)(
-  "retains browser caching for %s %s (%i) and disables CDN caching",
+  "retains browser caching for %s %s (%i) and allows one day at the edge",
   async (method, target, code, type) => {
     using site = await productionFixture(
       flags,
@@ -394,7 +394,7 @@ it.each([
     expect(reply.status).toBe(code);
     expect(reply.headers).toMatchObject({
       "cache-control": immutable,
-      "cdn-cache-control": "no-store",
+      "cdn-cache-control": "public, max-age=86400",
       etag: '"fixture"',
     });
     expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();

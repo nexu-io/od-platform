@@ -237,7 +237,9 @@ it("preserves signed Game targets, replaces spoofed headers and keeps fingerprin
     });
     expect(reply.body).toBe(target);
     expect(reply.headers["cache-control"]).toBe(path === asset ? cache : "no-store");
-    expect(reply.headers["cdn-cache-control"]).toBe(path === asset ? "no-store" : undefined);
+    expect(reply.headers["cdn-cache-control"]).toBe(
+      path === asset ? "public, max-age=86400" : undefined,
+    );
     const headers = seen.at(-1)!.headers;
     expect(headers).toMatchObject({
       host,

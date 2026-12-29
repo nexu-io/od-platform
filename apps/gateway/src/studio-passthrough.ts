@@ -120,7 +120,8 @@ export function restrictCaching(headers: OutgoingHttpHeaders, immutable = false)
   delete headers["cloudflare-cdn-cache-control"];
   delete headers["surrogate-control"];
   delete headers["access-control-max-age"];
-  if (immutable) headers["cdn-cache-control"] = "no-store";
+  // Browsers keep these for a year; one day bounds how long the edge serves a withdrawn file without a purge.
+  if (immutable) headers["cdn-cache-control"] = "public, max-age=86400";
   else headers["cache-control"] = "no-store";
 }
 
