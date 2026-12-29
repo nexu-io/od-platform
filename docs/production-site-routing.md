@@ -86,14 +86,19 @@ Keep the signing key out of Helm values, logs and traces.
 Use the dedicated Studio build and the production table above with these
 changes for a separate Test release. Keep the two-hop proxy contract with
 verified Test ALB and Cloudflare CIDRs. The [Fixed Test registry](../registry/fixed-test-site.json)
-pins the only allowed pair and Game service.
+lists the allowed Studio pairs separately from the ordinary Test host. Each
+instance accepts one complete pair. Mixing origins across rows fails startup.
+
+| Test Studio  | `publicOrigin`                                               | `origin`                                                                   |
+| ------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Canonical    | `https://open-design.powerformer.net`                        | `https://studio-origin.open-design.powerformer.net`                        |
+| Transitional | `https://open-design-all-in-one.open-design.powerformer.net` | `https://open-design-all-in-one-studio-origin.open-design.powerformer.net` |
 
 - Set `OD_DEPLOYMENT_ENV=test`. Omit `OD_TEST_SITE_HOST`, which belongs to
   the ordinary Test listener. Neither Studio mode accepts that switch.
 - Set `OD_STUDIO_SITE` to a JSON object with exactly three fields.
-  Use `https://open-design-all-in-one-studio-origin.open-design.powerformer.net`
-  for `origin`, `https://open-design-all-in-one.open-design.powerformer.net`
-  for `publicOrigin` and the exact `OD_PROD_PROXY_CHAIN` string for `proxyChain`.
+  Use both origins from the selected row and the exact `OD_PROD_PROXY_CHAIN`
+  string for `proxyChain`.
 - Provide `OD_STUDIO_TEST_SAME_SITE_SIGNING_KEY` from an independent Test
   Secret shared only with the Test Router. This required string has no default
   and must encode 32 bytes as 64 lowercase hex characters. Omit
@@ -102,10 +107,12 @@ pins the only allowed pair and Game service.
   when empty.
 
 After verification, Test Studio denies `/studio/api/internal` and descendants
-with 403 even without API overrides. Set `OD_DESIGN_UPSTREAM_URL` and
-`OD_OPENTV_UPSTREAM_URL` to the corresponding Test services to enable the
-[API routes](#optional-design-and-opentv-api-upstreams). Only configured APIs
-lose the `/studio` prefix. All other accepted Studio paths retain it and go to
+with 403 even without API overrides. For three-service Fixed Test routing,
+set `OD_DESIGN_UPSTREAM_URL=http://opendesign-api.open-design.svc.cluster.local`
+and `OD_OPENTV_UPSTREAM_URL=http://opentv-api.open-design.svc.cluster.local`.
+Only [configured APIs](#optional-design-and-opentv-api-upstreams) lose the
+`/studio` prefix. Other accepted paths, including `/studio/studios/tv`,
+`/studio/auth/*` and `/studio/opentv-app/*`, retain it and go to
 `http://opengame-api.open-design.svc.cluster.local` (Service port 80).
 The gateway sends the Test origin host and Test `X-OD-Public-Origin` on all
 three routes.

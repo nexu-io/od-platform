@@ -4,16 +4,16 @@ import type { IncomingMessage, OutgoingHttpHeaders } from "node:http";
 import fixedTest from "../../../registry/fixed-test-site.json" with { type: "json" };
 import services from "../../../registry/production-services.json" with { type: "json" };
 
-const studioSites = {
+const studioSettings = {
   prod: {
-    origin: "https://studio-origin.open-design.ai",
-    publicOrigin: "https://open-design.ai",
+    sites: [
+      { origin: "https://studio-origin.open-design.ai", publicOrigin: "https://open-design.ai" },
+    ],
     gameService: services.service,
     signingKey: "OD_STUDIO_SAME_SITE_SIGNING_KEY",
   },
   test: {
-    origin: fixedTest.studioOrigin,
-    publicOrigin: "https://" + fixedTest.host,
+    sites: fixedTest.studioSites,
     gameService: fixedTest.gameService,
     signingKey: "OD_STUDIO_TEST_SAME_SITE_SIGNING_KEY",
   },
@@ -125,7 +125,8 @@ export function restrictCaching(headers: OutgoingHttpHeaders, immutable = false)
 }
 
 function studioVerifier(
-  { origin, publicOrigin, signingKey }: (typeof studioSites)[keyof typeof studioSites],
+  { origin, publicOrigin }: { origin: string; publicOrigin: string },
+  signingKey: string,
   value: string | undefined,
 ) {
   if (!value || !/^[a-f0-9]{64}$/u.test(value)) throw new Error("Invalid " + signingKey);
@@ -190,8 +191,8 @@ export function sameSiteRouter(env: NodeJS.ProcessEnv) {
   const deployment = env.OD_DEPLOYMENT_ENV;
   if (deployment !== "prod" && deployment !== "test")
     throw new Error("Invalid OD_DEPLOYMENT_ENV for Studio gateway");
-  const settings = studioSites[deployment];
-  const other = studioSites[deployment === "test" ? "prod" : "test"];
+  const settings = studioSettings[deployment];
+  const other = studioSettings[deployment === "test" ? "prod" : "test"];
   if (env[other.signingKey] !== undefined)
     throw new Error("Unexpected " + other.signingKey + " for " + deployment);
   if (
@@ -213,28 +214,29 @@ export function sameSiteRouter(env: NodeJS.ProcessEnv) {
     throw new Error(
       "Invalid " + (deployment === "test" ? "Test" : "production") + " Studio gateway settings",
     );
-  const { origin, publicOrigin } = settings;
   let site;
   try {
     site = JSON.parse(env.OD_STUDIO_SITE ?? "");
   } catch {
     throw new Error("Invalid OD_STUDIO_SITE");
   }
+  const pair = settings.sites.find(
+    ({ origin, publicOrigin }) => site?.origin === origin && site.publicOrigin === publicOrigin,
+  );
   if (
-    site?.origin !== origin ||
-    site.publicOrigin !== publicOrigin ||
+    !pair ||
     site.proxyChain !== env.OD_PROD_PROXY_CHAIN ||
     env.OD_PROD_PROXY_CHAIN?.split(";").length !== 2 ||
     Object.keys(site).length !== 3
   )
     throw new Error("Invalid OD_STUDIO_SITE");
   return {
-    origin,
-    publicOrigin,
+    origin: pair.origin,
+    publicOrigin: pair.publicOrigin,
     route,
     responseHeaders,
     deployment,
     gameService: settings.gameService,
-    verify: studioVerifier(settings, env[settings.signingKey]),
+    verify: studioVerifier(pair, settings.signingKey, env[settings.signingKey]),
   };
 }

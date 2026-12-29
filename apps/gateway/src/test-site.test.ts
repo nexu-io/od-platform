@@ -64,6 +64,8 @@ it.each([
   ["OD_TEST_SITE_HOST", ""],
   ["OD_TEST_SITE_HOST", new URL(productionOrigin).host],
   ["OD_TEST_SITE_HOST", host + ".invalid"],
+  ["OD_TEST_SITE_HOST", "open-design.powerformer.net"],
+  ["OD_TEST_SITE_HOST", "studio-origin.open-design.powerformer.net"],
   ["OD_DEPLOYMENT_ENV", "prod"],
   ["OD_DEPLOYMENT_ENV", "staging"],
   ["OD_DEPLOYMENT_ENV", undefined],

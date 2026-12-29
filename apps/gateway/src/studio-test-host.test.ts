@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { IncomingMessage, RequestListener } from "node:http";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   client,
@@ -15,6 +16,11 @@ import { productionRequestListener } from "./production-site.ts";
 vi.hoisted(() => vi.stubEnv("OD_STUDIO_GATEWAY", "1"));
 
 const testSite = {
+  origin: "https://studio-origin.open-design.powerformer.net",
+  publicOrigin: "https://open-design.powerformer.net",
+  proxyChain: studioSite.proxyChain,
+};
+const transitionalSite = {
   origin: "https://open-design-all-in-one-studio-origin.open-design.powerformer.net",
   publicOrigin: "https://open-design-all-in-one.open-design.powerformer.net",
   proxyChain: studioSite.proxyChain,
@@ -31,17 +37,20 @@ const testEnv = {
   OD_STUDIO_TEST_SAME_SITE_SIGNING_KEY: testKey.toString("hex"),
 };
 
-function gateway() {
+function gateway(handler?: RequestListener) {
   return productionFixture(
     { forward: true, motion: false, game: false },
     { deployment: "test", registry: { products: [] } },
-    undefined,
+    handler,
     testSite.proxyChain,
   );
 }
 
 function proof(target: string, key = testKey, site = testSite) {
-  return { host, ...studioProof(key, target, "GET", client, 0, true, site) };
+  return {
+    host: new URL(site.origin).host,
+    ...studioProof(key, target, "GET", client, 0, true, site),
+  };
 }
 
 beforeEach(() => {
@@ -84,6 +93,8 @@ it.each([
 });
 
 it.each([
+  { origin: transitionalSite.origin },
+  { publicOrigin: transitionalSite.publicOrigin },
   { origin: studioSite.origin },
   { publicOrigin: studioSite.publicOrigin },
   { origin: testSite.origin + ".invalid" },
@@ -99,7 +110,12 @@ it("rejects Test secrets and either Test origin on the production gateway", () =
   for (const [name, value] of Object.entries(prodEnv)) vi.stubEnv(name, value);
   expect(readProductionSite).toThrow("OD_STUDIO_TEST_SAME_SITE_SIGNING_KEY");
   vi.stubEnv("OD_STUDIO_TEST_SAME_SITE_SIGNING_KEY", undefined);
-  for (const change of [{ origin: testSite.origin }, { publicOrigin: testSite.publicOrigin }]) {
+  for (const change of [
+    testSite,
+    transitionalSite,
+    { origin: testSite.origin },
+    { publicOrigin: testSite.publicOrigin },
+  ]) {
     vi.stubEnv("OD_STUDIO_SITE", JSON.stringify({ ...studioSite, ...change }));
     expect(readProductionSite).toThrow("Invalid OD_STUDIO_SITE");
   }
@@ -112,13 +128,19 @@ it("requires a Test proof over both fixed origins and the original target", asyn
   using site = await gateway();
   site.upstreamServer.on("request", reached);
   const path = "/studio/api/design/list";
+  const unsigned: Record<string, string> = proof(path);
+  delete unsigned["x-od-studio-signature"];
   for (const headers of [
-    { host },
+    unsigned,
     proof(path, prodKey),
     {
       ...proof(path, testKey, studioSite),
+      host,
       "x-forwarded-host": new URL(testSite.publicOrigin).host,
     },
+    proof(path, testKey, transitionalSite),
+    { ...proof(path), host: new URL(transitionalSite.origin).host },
+    { ...proof(path), "x-forwarded-host": new URL(transitionalSite.publicOrigin).host },
     { ...proof(path), host: new URL(studioSite.origin).host },
     { ...proof(path), "x-forwarded-host": new URL(studioSite.publicOrigin).host },
     { ...proof(path), "x-forwarded-for": client + ", 192.0.2.1" },
@@ -139,9 +161,16 @@ const apiService = (name: string) =>
       .end(req.url),
   );
 
-it.each([true, false])(
-  "routes signed Test traffic with API overrides enabled=%s",
-  async (enabled) => {
+it.each([
+  [testSite, true],
+  [testSite, false],
+  [transitionalSite, true],
+  [transitionalSite, false],
+] as const)(
+  "routes signed traffic for %j with API overrides enabled=%s",
+  async (selected, enabled) => {
+    vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(selected));
+    const sign = (path: string) => proof(path, testKey, selected);
     using design = await apiService("design");
     using tv = await apiService("opentv");
     if (enabled) {
@@ -156,24 +185,72 @@ it.each([true, false])(
       "/studio/api/internal/session",
       "/studio/api%2Finternal",
     ]) {
-      expect((await site.read(path, proof(path))).status).toBe(403);
+      expect((await site.read(path, sign(path))).status).toBe(403);
     }
     expect(game).not.toHaveBeenCalled();
     for (const name of ["design", "opentv"]) {
       const path = "/api/" + name + "/list?tag=%2F&tag=hello+world";
       const target = "/studio" + path;
-      const reply = await site.read(target, { ...proof(target), "x-od-public-origin": "spoof" });
+      const reply = await site.read(target, { ...sign(target), "x-od-public-origin": "spoof" });
       expect(reply.body).toBe(enabled ? path : target);
       expect(reply.headers).toMatchObject(
         enabled
-          ? { "x-service": name, "x-public": testSite.publicOrigin, "x-host": host }
+          ? {
+              "x-service": name,
+              "x-public": selected.publicOrigin,
+              "x-host": new URL(selected.origin).host,
+            }
           : { "x-original": "1" },
       );
     }
     const target = "/studio/opentv-app/main.js?raw=1";
-    const signed = proof(target);
+    const signed = sign(target);
     expect((await site.read(target, signed)).body).toBe(target);
     expect((await site.read(target, signed)).status).toBe(403);
     expect(game).toHaveBeenCalledTimes(enabled ? 1 : 3);
   },
 );
+
+it("preserves signed Game targets, replaces spoofed headers and keeps fingerprinted TV caching", async () => {
+  const seen: IncomingMessage[] = [];
+  const cache = "public, max-age=31536000, immutable";
+  using site = await gateway((req, res) => {
+    seen.push(req);
+    res.writeHead(200, { "cache-control": cache, "content-type": "text/javascript" }).end(req.url);
+  });
+  const asset = "/studio/opentv-app/assets/index-aB12cD34.js";
+  for (const path of [
+    "/studio",
+    "/studio/studios/tv",
+    "/studio/auth/callback",
+    "/studio/opentv-app/",
+    asset,
+  ]) {
+    const target = path + "?tag=%2f&tag=hello+world&&empty=";
+    const reply = await site.read(target, {
+      ...proof(target),
+      "x-od-public-origin": "spoof",
+      "x-original-host": "spoof",
+      "x-forwarded-port": "123",
+      "x-real-ip": "192.0.2.1",
+      "x-od-canary-test": "spoof",
+    });
+    expect(reply.body).toBe(target);
+    expect(reply.headers["cache-control"]).toBe(path === asset ? cache : "no-store");
+    expect(reply.headers["cdn-cache-control"]).toBe(path === asset ? "no-store" : undefined);
+    const headers = seen.at(-1)!.headers;
+    expect(headers).toMatchObject({
+      host,
+      "x-forwarded-host": host,
+      "x-forwarded-for": client,
+      "x-forwarded-port": "443",
+      "x-real-ip": client,
+      "x-od-public-origin": testSite.publicOrigin,
+    });
+    expect(
+      Object.keys(headers).filter((name) =>
+        /^(?:x-original-|x-od-studio-|x-od-canary-|cf-connecting-ip)/u.test(name),
+      ),
+    ).toEqual([]);
+  }
+});
