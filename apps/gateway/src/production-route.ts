@@ -37,12 +37,15 @@ export function siteMount(site: ProductionSite) {
     };
   if (site.test) {
     const exitOrigin = site.testOrigin ?? overlay.origin;
+    const fixedGame =
+      exitOrigin === "https://" + fixedTestSite.host ||
+      (exitOrigin === overlay.origin &&
+        (site.upstreams?.design?.hostname === fixedTestSite.designHost ||
+          site.upstreams?.opentv?.hostname === fixedTestSite.opentvHost));
     return {
       ...testMount,
       exitOrigin,
-      ...(exitOrigin === "https://" + fixedTestSite.host && {
-        gameService: fixedTestSite.gameService,
-      }),
+      ...(fixedGame && { gameService: fixedTestSite.gameService }),
     };
   }
   return {

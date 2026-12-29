@@ -1,5 +1,7 @@
 {
   "host": "open-design-all-in-one.open-design.powerformer.net",
   "studioOrigin": "https://open-design-all-in-one-studio-origin.open-design.powerformer.net",
+  "designHost": "opendesign-api.open-design.svc.cluster.local",
+  "opentvHost": "opentv-api.open-design.svc.cluster.local",
   "gameService": "http://opengame-api.open-design.svc.cluster.local"
 }
