@@ -41,7 +41,7 @@ export function createPersistence({
     const write = (key: string, value: string | null, area: StorageArea, signal?: AbortSignal) => {
       const { store, current, marker, legacy } = target(key, area);
       const changes: PendingChange[] = [{ key: current, value }];
-      if (legacy && !legacy.readOnly && dualWrite) {
+      if (legacy && dualWrite) {
         changes.push({ key: legacy.key, value: (previous) => legacy.merge(value, previous) });
       }
       if (legacy && value === null) changes.push({ key: marker, value: "1" });
@@ -97,7 +97,7 @@ export function createPersistence({
       discard(key: string, area: StorageArea) {
         const { store, current, legacy } = target(key, area);
         store.removeItem(current);
-        if (legacy && !legacy.readOnly) {
+        if (legacy) {
           const raw = store.getItem(legacy.key);
           if (raw !== null) apply(store, { key: legacy.key, value: legacy.merge(null, raw) });
         }

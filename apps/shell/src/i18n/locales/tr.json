@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "ayda 100 $’dan başlayan fiyatlarla",
     "+{count} more": "+{count} daha",
-    "/mo · annual promo": "/ay · yıllık fırsat",
     "1 year": "1 yıl",
     "30 days": "30 gün",
-    "7 days of unlimited use": "7 gün sınırsız kullanım",
     "90 days": "90 gün",
     "A newer desktop version is ready to download.": "Daha yeni bir masaüstü sürümü indirmeye hazır.",
     "A → B transition": "A → B geçişi",
@@ -150,7 +147,6 @@
     "Free credits": "Ücretsiz kredi",
     "Free plan": "Ücretsiz plan",
     "General": "Genel",
-    "Go Max annual from": "Yıllık Go Max",
     "Go back": "Geri",
     "Go to console": "Konsola git",
     "Go to sign in": "Giriş sayfasına git",
@@ -224,7 +220,6 @@
     "Playable games": "Oynanabilir oyunlar",
     "Please update OpenDesign to continue": "Devam etmek için lütfen OpenDesign uygulamasını güncelleyin",
     "Plus and above": "Plus ve üzeri",
-    "Pricing · Black Friday up to 50% off": "Pricing · Black Friday: %50'ye varan indirim",
     "Privacy & data": "Gizlilik ve veriler",
     "Privacy settings": "Gizlilik ayarları",
     "Privacy settings saved": "Gizlilik ayarları kaydedildi",
@@ -283,7 +278,6 @@
     "Sign in": "Giriş yap",
     "Sign in again": "Tekrar oturum aç",
     "Sign in for starter trial credits": "Başlangıç deneme kredisi için giriş yap",
-    "Sign in for {offer} on select models": "Seçili modellerde {offer} için oturum açın",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Aracının kendi terminalinde oturum açın. OpenMotion oturum açma bilgilerinizi hiçbir zaman kopyalamaz.",
     "Sign in now": "Hemen giriş yap",
     "Sign in to access your asset library": "Varlık kitaplığına erişmek için giriş yap",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "örn. Cursor dizüstü veya CI çalıştırıcı",
     "the latest version": "en son sürüm",
     "top AI models": "önde gelen yapay zeka modeli",
-    "up to 20% off": "%20’ye varan indirim",
     "{count} GitHub stars": "{count} GitHub yıldızı",
-    "{offer} on select models": "Seçili modellerde {offer}",
     "{plan} plan": "{plan} planı"
   }
 }

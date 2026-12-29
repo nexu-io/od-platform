@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "$100/月",
     "+{count} more": "+{count} 条更多",
-    "/mo · annual promo": "/月 · 年付黑五价",
     "1 year": "1 年",
     "30 days": "30 天",
-    "7 days of unlimited use": "7天无限用",
     "90 days": "90 天",
     "A newer desktop version is ready to download.": "有新的桌面端版本可供下载。",
     "A → B transition": "首尾帧过渡",
@@ -150,7 +147,6 @@
     "Free credits": "免费额度",
     "Free plan": "免费版",
     "General": "通用",
-    "Go Max annual from": "Go Max 年付低至",
     "Go back": "返回",
     "Go to console": "前往控制台",
     "Go to sign in": "去登录",
@@ -224,7 +220,6 @@
     "Playable games": "做可玩游戏",
     "Please update OpenDesign to continue": "请更新 OpenDesign 后继续使用",
     "Plus and above": "Plus 及以上",
-    "Pricing · Black Friday up to 50% off": "Pricing · 黑五特惠年付低至 5 折",
     "Privacy & data": "隐私与数据",
     "Privacy settings": "隐私设置",
     "Privacy settings saved": "隐私设置已保存",
@@ -283,7 +278,6 @@
     "Sign in": "登录",
     "Sign in again": "重新登录",
     "Sign in for starter trial credits": "登录即送体验额度",
-    "Sign in for {offer} on select models": "登录后精选模型{offer}",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "在 Agent 自己的终端中登录，OpenMotion 不会复制登录凭据。",
     "Sign in now": "立即登录",
     "Sign in to access your asset library": "登录后查看个人资产库",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "例如：Cursor 笔记本或 CI 构建器",
     "the latest version": "最新版本",
     "top AI models": "款顶级 AI 模型",
-    "up to 20% off": "低至 8 折",
     "{count} GitHub stars": "{count} 个 GitHub Star",
-    "{offer} on select models": "精选模型{offer}",
     "{plan} plan": "{plan} 套餐"
   }
 }

@@ -10,7 +10,6 @@ const shellPlacements = new Set([
   "shell.banner",
   "shell.modal",
   "shell.pricingBadge",
-  "shell.accountOffer",
   "shell.upgradeOffer",
 ]);
 const placementName = /^[a-z][a-z0-9-]*:[A-Za-z0-9_.-]+$/u;

@@ -289,14 +289,7 @@ test("downloads an MP4 from the browser without creating a server render", async
   expect(serverJobs).toEqual([]);
 });
 
-test("unmounts Motion cleanly in settings and remounts with the shell theme", async ({
-  page,
-  context,
-  baseURL,
-}) => {
-  if (baseURL) {
-    await context.addCookies([{ name: "od_bf_magi2_modal_seen", value: "1", url: baseURL }]);
-  }
+test("unmounts Motion cleanly in settings and remounts with the shell theme", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expectExplore(page);
   const root = motionRoot(page);

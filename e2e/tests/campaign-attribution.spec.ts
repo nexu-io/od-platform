@@ -1,6 +1,6 @@
 import { LEAVE_GUARD_TIMEOUT_MS } from "@opendesignai/contracts";
 import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { at, button, test, visit } from "./billing-fixture.ts";
+import { at, button, test, trackedCampaignId, visit } from "./billing-fixture.ts";
 import { campaign, campaignDocument, campaignRoute, field } from "./campaign-fixture.ts";
 import { installNativeFixture, nativeCalls } from "./desktop-native.fixture.ts";
 import { consoleLog, expectNotReloaded, markPage, productRoot, storedValues } from "./helpers.ts";
@@ -73,7 +73,7 @@ for (const medium of ["banner", "modal"] as const) {
     await page.route(campaignRoute, (route) =>
       route.fulfill({
         json: campaignDocument(
-          { ...campaign, placements: { [placement]: shown } },
+          { ...campaign, id: trackedCampaignId, placements: { [placement]: shown } },
           "2026-12-05T09:00:00Z",
         ),
       }),
@@ -89,7 +89,7 @@ for (const medium of ["banner", "modal"] as const) {
             event === "surface_view" &&
             properties.area === "campaign_banner" &&
             properties.element === medium &&
-            properties.campaign_id === field,
+            properties.campaign_id === trackedCampaignId,
         ),
       )
       .toBe(true);
@@ -119,7 +119,7 @@ for (const medium of ["banner", "modal"] as const) {
               properties.entry_id === entryId,
           )?.properties,
       )
-      .toMatchObject({ campaign_id: field, hook_id: "bf_banner" });
+      .toMatchObject({ campaign_id: trackedCampaignId, hook_id: "bf_banner" });
   });
 }
 
@@ -146,9 +146,8 @@ test("forwards console modal source attribution and filters landing control para
     const source = handoff ? await context.newPage() : page;
     await source.clock.setFixedTime(new Date(at));
     await source.goto(
-      "/alpha/explore?gclid=abc&partner=p1&partner=p2&utm_content=winter&billing=annual&od_entry_id=ignored&auth_token=ignored&bf_modal_variant=ignored&od_bf_placement=ignored&targetPath=%2Funrelated",
+      "/alpha/explore?gclid=abc&partner=p1&partner=p2&utm_content=winter&billing=annual&od_entry_id=ignored&auth_token=ignored&od_campaign_preview=ignored&targetPath=%2Funrelated",
     );
-    const origin = new URL(source.url()).origin;
     await expect(button(source, "Sign out")).toBeVisible();
     await button(source, "Start winter offer").click();
     await expect(source).toHaveTitle(handoff ? "Pricing" : "Console destination");
@@ -157,13 +156,10 @@ test("forwards console modal source attribution and filters landing control para
     expect(Object.fromEntries(params)).toMatchObject({
       gclid: "abc",
       utm_content: "winter",
-      od_bf_source_origin: origin,
-      od_bf_source_path: "/alpha/explore",
-      od_bf_placement: "black_friday_modal",
       od_entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
     });
     expect(params.getAll("partner")).toEqual(["p1", "p2"]);
-    for (const key of ["auth_token", "bf_modal_variant"]) expect(params.has(key)).toBe(false);
+    for (const key of ["auth_token", "od_campaign_preview"]) expect(params.has(key)).toBe(false);
     if (handoff) {
       expect(upstream.handoffs).toHaveLength(1);
       expect(Object.fromEntries(params)).toMatchObject({

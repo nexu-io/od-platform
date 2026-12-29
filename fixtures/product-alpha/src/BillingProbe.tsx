@@ -101,7 +101,7 @@ export function BillingProbe() {
           void sdk.billing
             .openCheckout({
               hookId: "bf_banner",
-              attribution: { campaignId: "black_friday_2026", placement: "shell.banner" },
+              attribution: { placement: "shell.banner" },
             })
             .then((result) => setCheckout(JSON.stringify(result)))
         }

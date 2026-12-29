@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "100 $/мес.",
     "+{count} more": "+{count} ещё",
-    "/mo · annual promo": "/мес · годовая акция",
     "1 year": "1 год",
     "30 days": "30 дней",
-    "7 days of unlimited use": "7 дней безлимита",
     "90 days": "90 дней",
     "A newer desktop version is ready to download.": "Доступна для загрузки новая версия приложения.",
     "A → B transition": "Переход A → B",
@@ -150,7 +147,6 @@
     "Free credits": "Бесплатные кредиты",
     "Free plan": "Бесплатный тариф",
     "General": "Общие",
-    "Go Max annual from": "Go Max на год от",
     "Go back": "Назад",
     "Go to console": "Перейти в консоль",
     "Go to sign in": "Перейти ко входу",
@@ -224,7 +220,6 @@
     "Playable games": "Интерактивные игры",
     "Please update OpenDesign to continue": "Обновите OpenDesign, чтобы продолжить",
     "Plus and above": "Plus и выше",
-    "Pricing · Black Friday up to 50% off": "Pricing · Чёрная пятница: скидка до 50%",
     "Privacy & data": "Конфиденциальность и данные",
     "Privacy settings": "Настройки конфиденциальности",
     "Privacy settings saved": "Настройки конфиденциальности сохранены",
@@ -283,7 +278,6 @@
     "Sign in": "Войти",
     "Sign in again": "Войти снова",
     "Sign in for starter trial credits": "Войдите и получите стартовые кредиты",
-    "Sign in for {offer} on select models": "Войдите, чтобы получить {offer} на избранные модели",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Войдите в терминале самого агента. OpenMotion никогда не копирует ваши учётные данные.",
     "Sign in now": "Войти сейчас",
     "Sign in to access your asset library": "Войдите для доступа к библиотеке ассетов",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "напр. ноутбук Cursor или CI-раннер",
     "the latest version": "последней версии",
     "top AI models": "лучших ИИ-моделей",
-    "up to 20% off": "скидка до 20%",
     "{count} GitHub stars": "{count} звёзд GitHub",
-    "{offer} on select models": "{offer} на избранные модели",
     "{plan} plan": "Тариф {plan}"
   }
 }

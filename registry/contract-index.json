@@ -226,7 +226,7 @@
         "packages/dev-runtime/tsconfig.json": "02b63766714406efef5007b340e3c39ef9bfc7a66c4009738fc387731874e6ff",
         "packages/dev-runtime/tsdown.config.ts": "bfee14dd36095863ae2dbe534c9013b551e55754ac8de196087cdd58acd8864d",
         "packages/shell-sdk/package.json": "0c91daa14d77c9c606b75f19971cc4eed058f8b37deb6e74faea5d45b6ef8c6d",
-        "registry/campaign-schema.ts": "f3f7d9b8f9eb8fba77b8b9264a77cfd59c4efd9a97c0f19145299bffe110666f",
+        "registry/campaign-schema.ts": "1d6754ee9f70942202032a0e2b3ab24f139867c58aec7b61ff678f89d1689c23",
         "registry/campaign-types.ts": "f8bf28fd4f9060bf17779a6e669057b0a3321d624af6b402b6b37bf5ee7b26b0",
         "registry/design-test-machine.ts": "21ea3e06fc929696e6ca4e64307a0a63eabc408ccc7a80bc236c0fb1bf220cc8",
         "registry/document-startup.ts": "249716d0378234a82ee8f0f594a19ba14b12a76401483f4e003ae7946540f675",

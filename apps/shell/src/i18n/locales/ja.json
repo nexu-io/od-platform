@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "月額100ドルから",
     "+{count} more": "他 +{count} 件",
-    "/mo · annual promo": "/月・年払いセール",
     "1 year": "1 年間",
     "30 days": "30 日間",
-    "7 days of unlimited use": "7日間使い放題",
     "90 days": "90 日間",
     "A newer desktop version is ready to download.": "新しいデスクトップ版をダウンロードできます。",
     "A → B transition": "A → B トランジション",
@@ -150,7 +147,6 @@
     "Free credits": "無料クレジット",
     "Free plan": "無料プラン",
     "General": "一般",
-    "Go Max annual from": "Go Max 年払いで",
     "Go back": "戻る",
     "Go to console": "コンソールへ",
     "Go to sign in": "ログインへ",
@@ -224,7 +220,6 @@
     "Playable games": "遊べるゲーム制作",
     "Please update OpenDesign to continue": "続行するには OpenDesign をアップデートしてください",
     "Plus and above": "Plus 以上",
-    "Pricing · Black Friday up to 50% off": "Pricing · ブラックフライデー 年払い最大50%オフ",
     "Privacy & data": "プライバシーとデータ",
     "Privacy settings": "プライバシー設定",
     "Privacy settings saved": "プライバシー設定を保存しました",
@@ -283,7 +278,6 @@
     "Sign in": "ログイン",
     "Sign in again": "再ログイン",
     "Sign in for starter trial credits": "サインインで初回体験クレジット進呈",
-    "Sign in for {offer} on select models": "ログインして厳選モデルを{offer}",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Agent のターミナルでログインします。OpenMotion は認証情報をコピーしません。",
     "Sign in now": "今すぐサインイン",
     "Sign in to access your asset library": "サインインしてアセットライブラリを表示",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "例: Cursor ノートPC や CI ランナー",
     "the latest version": "最新バージョン",
     "top AI models": "種のトップAIモデル",
-    "up to 20% off": "最大20%オフ",
     "{count} GitHub stars": "GitHub スター {count} 件",
-    "{offer} on select models": "厳選モデルを{offer}",
     "{plan} plan": "{plan} プラン"
   }
 }

@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { at, button, defaults, label, test, visit } from "./billing-fixture.ts";
+import { at, button, defaults, label, test, trackedCampaignId, visit } from "./billing-fixture.ts";
 
 test.use({ locale: "zh-CN" });
 
@@ -129,7 +129,7 @@ for (const signedIn of [true, false]) {
       od_entry_at: at,
       utm_source: "fixture-alpha",
       utm_medium: "banner",
-      utm_campaign: "black_friday_2026",
+      utm_campaign: "winter",
     });
     expect(upstream.handoffs).toEqual([new URL(page.url()).search]);
     await expect
@@ -140,7 +140,7 @@ for (const signedIn of [true, false]) {
             event: "ui_click",
             properties: expect.objectContaining({
               element: "open_pricing",
-              campaign_id: "black_friday_2026",
+              campaign_id: trackedCampaignId,
               entry_id: params.get("od_entry_id"),
             }),
           }),
@@ -154,7 +154,7 @@ for (const signedIn of [true, false]) {
             event: "ui_click",
             properties: expect.objectContaining({
               product: "fixture-alpha",
-              campaign_id: "black_friday_2026",
+              campaign_id: trackedCampaignId,
               entry_id: params.get("od_entry_id"),
             }),
           }),
@@ -356,7 +356,7 @@ test("opens an attributed checkout in a detached tab while the embedded shell lo
   release.resolve();
   await expect(popup).toHaveTitle("Pricing");
   const params = new URL(popup.url()).searchParams;
-  expect(params.get("utm_campaign")).toBe("black_friday_2026");
+  expect(params.get("utm_campaign")).toBe("winter");
   expect(openedBeforeResponse).toBe("about:blank");
   expect(await popup.evaluate(() => window.opener === null)).toBe(true);
   expect(upstream.handoffs).toHaveLength(1);

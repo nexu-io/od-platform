@@ -16,7 +16,6 @@ const shellSlots = [
   "shell.banner",
   "shell.modal",
   "shell.pricingBadge",
-  "shell.accountOffer",
   "shell.upgradeOffer",
 ] as const;
 
@@ -47,8 +46,6 @@ type Options = {
 
 function hookId(view: CampaignView) {
   if (view.placement === "shell.pricingBadge") return "header_pricing";
-  if (view.variant === "image_unlimited") return "bf_modal_image";
-  if (view.variant === "annual_discount") return "bf_modal_discount";
   return "bf_banner";
 }
 

@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "100 $/Monat",
     "+{count} more": "+{count} weitere",
-    "/mo · annual promo": "/Monat · Jahresaktion",
     "1 year": "1 Jahr",
     "30 days": "30 Tage",
-    "7 days of unlimited use": "7 Tage unbegrenzt nutzen",
     "90 days": "90 Tage",
     "A newer desktop version is ready to download.": "Eine neuere Desktop-Version steht zum Download bereit.",
     "A → B transition": "A → B Übergang",
@@ -150,7 +147,6 @@
     "Free credits": "Gratis-Credits",
     "Free plan": "Kostenloser Plan",
     "General": "Allgemein",
-    "Go Max annual from": "Go Max im Jahresabo ab",
     "Go back": "Zurück",
     "Go to console": "Zur Konsole",
     "Go to sign in": "Zur Anmeldung",
@@ -224,7 +220,6 @@
     "Playable games": "Spielbare Games",
     "Please update OpenDesign to continue": "Bitte aktualisieren Sie OpenDesign, um fortzufahren",
     "Plus and above": "Ab Plus",
-    "Pricing · Black Friday up to 50% off": "Pricing · Black Friday: bis zu 50 % Rabatt",
     "Privacy & data": "Datenschutz und Daten",
     "Privacy settings": "Datenschutzeinstellungen",
     "Privacy settings saved": "Datenschutzeinstellungen gespeichert",
@@ -283,7 +278,6 @@
     "Sign in": "Anmelden",
     "Sign in again": "Erneut anmelden",
     "Sign in for starter trial credits": "Anmelden für Start-Testguthaben",
-    "Sign in for {offer} on select models": "Anmelden und ausgewählte Modelle {offer}",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "Melde dich im eigenen Terminal des Agenten an. OpenMotion kopiert deine Anmeldedaten nie.",
     "Sign in now": "Jetzt anmelden",
     "Sign in to access your asset library": "Anmelden für Zugriff auf Ihre Asset-Bibliothek",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "z. B. Cursor-Laptop oder CI-Runner",
     "the latest version": "die neueste Version",
     "top AI models": "Top-KI-Modelle",
-    "up to 20% off": "bis zu 20 % Rabatt",
     "{count} GitHub stars": "{count} GitHub-Sterne",
-    "{offer} on select models": "Ausgewählte Modelle {offer}",
     "{plan} plan": "{plan}-Plan"
   }
 }

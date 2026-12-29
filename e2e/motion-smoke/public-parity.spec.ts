@@ -81,7 +81,6 @@ async function guestPage(
     return request.method() === "GET" && !login && !telemetry ? route.continue() : route.abort();
   });
   await context.routeWebSocket("**/*", (socket) => socket.close());
-  await context.addCookies([{ name: "od_bf_magi2_modal_seen", value: "1", url: origin }]);
   return page;
 }
 

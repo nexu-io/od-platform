@@ -306,7 +306,7 @@ test("shares the launch modal's session cookie across subdomains and retains a s
   expect(await context.cookies()).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        name: "od_bf_magi2_modal_seen",
+        name: "od_winter_modal_seen",
         value: "1",
         domain: ".campaign.localhost",
         expires: -1,
@@ -329,15 +329,15 @@ test("shares the launch modal's session cookie across subdomains and retains a s
   await expect(dialog(page)).toHaveCount(0);
 });
 
-test("accepts a console handoff and migrates existing shell activity storage while keeping the old keys", async ({
+test("accepts a console handoff and respects existing campaign dismissal and session storage", async ({
   page,
 }) => {
   await page.route("**/campaign-storage", (route) =>
     route.fulfill({ contentType: "text/html", body: "<title>Campaign storage</title>" }),
   );
   await page.goto("/campaign-storage");
-  await storeValues(page, "local", { "openmotion.black-friday-banner.dismissed-on": "2026-12-05" });
-  await storeValues(page, "session", { od_bf_magi2_modal_seen: "1" });
+  await storeValues(page, "local", { [`od.shell.v1.campaign.${field}.dismissedOn`]: "2026-12-05" });
+  await storeValues(page, "session", { [`od.shell.v1.campaign.${field}.modalSeen`]: "1" });
   await page.clock.setFixedTime(new Date(at));
   await page.route(campaignRoute, (route) =>
     route.fulfill({ json: campaignDocument(campaign, at) }),
@@ -346,23 +346,19 @@ test("accepts a console handoff and migrates existing shell activity storage whi
   await expect(page.getByText("Winter sale", { exact: true })).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
-  expect([
-    ...(await storedValues(page, "local", [
-      "openmotion.black-friday-banner.dismissed-on",
-      "od.shell.v1.campaign.black_friday_2026.dismissedOn",
-    ])),
-    ...(await storedValues(page, "session", [
-      "od_bf_magi2_modal_seen",
-      "od.shell.v1.campaign.black_friday_2026.modalSeen",
-    ])),
-  ]).toEqual(["2026-12-05", "2026-12-05", "1", "1"]);
+  expect(await storedValues(page, "local", [`od.shell.v1.campaign.${field}.dismissedOn`])).toEqual([
+    "2026-12-05",
+  ]);
+  expect(await storedValues(page, "session", [`od.shell.v1.campaign.${field}.modalSeen`])).toEqual([
+    "1",
+  ]);
 
-  await page.goto("/alpha/explore?keep=1&od_bf_seen=1#section");
+  await page.goto("/alpha/explore?keep=1&od_winter_seen=1#section");
   await expect(page).toHaveURL(/\/alpha\/explore\?keep=1#section$/u);
   await expect(dialog(page)).toHaveCount(0);
   expect(await page.context().cookies()).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ name: "od_bf_magi2_modal_seen", expires: -1 }),
+      expect.objectContaining({ name: "od_winter_modal_seen", expires: -1 }),
     ]),
   );
 });

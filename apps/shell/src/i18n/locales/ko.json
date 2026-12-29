@@ -1,11 +1,8 @@
 {
   "shell": {
-    "$100/mo": "월 $100부터",
     "+{count} more": "+{count}개 더 보기",
-    "/mo · annual promo": "/월 · 연간 특가",
     "1 year": "1년",
     "30 days": "30일",
-    "7 days of unlimited use": "7일간 무제한으로",
     "90 days": "90일",
     "A newer desktop version is ready to download.": "새 데스크톱 버전을 다운로드할 수 있습니다.",
     "A → B transition": "A → B 전환",
@@ -150,7 +147,6 @@
     "Free credits": "무료 크레딧",
     "Free plan": "무료 플랜",
     "General": "일반",
-    "Go Max annual from": "Go Max 연간 결제 시",
     "Go back": "뒤로",
     "Go to console": "콘솔로 이동",
     "Go to sign in": "로그인으로 이동",
@@ -224,7 +220,6 @@
     "Playable games": "플레이 가능한 게임",
     "Please update OpenDesign to continue": "계속하려면 OpenDesign을 업데이트하세요",
     "Plus and above": "Plus 이상",
-    "Pricing · Black Friday up to 50% off": "Pricing · 블랙프라이데이 연간 결제 최대 50% 할인",
     "Privacy & data": "개인정보 및 데이터",
     "Privacy settings": "개인정보 설정",
     "Privacy settings saved": "개인정보 보호 설정을 저장했습니다",
@@ -283,7 +278,6 @@
     "Sign in": "로그인",
     "Sign in again": "다시 로그인",
     "Sign in for starter trial credits": "로그인 시 체험 크레딧 증정",
-    "Sign in for {offer} on select models": "로그인하고 엄선한 모델을 {offer} 이용하세요",
     "Sign in in the Agent’s own terminal. OpenMotion never copies your login credentials.": "에이전트의 터미널에서 로그인하세요. OpenMotion은 로그인 정보를 복사하지 않습니다.",
     "Sign in now": "지금 로그인",
     "Sign in to access your asset library": "로그인하여 에셋 라이브러리 열기",
@@ -385,9 +379,7 @@
     "e.g. Cursor laptop or CI runner": "예: Cursor 노트북 또는 CI 러너",
     "the latest version": "최신 버전",
     "top AI models": "개 최상위 AI 모델",
-    "up to 20% off": "최대 20% 할인",
     "{count} GitHub stars": "GitHub 스타 {count}개",
-    "{offer} on select models": "엄선한 모델을 {offer}",
     "{plan} plan": "{plan} 플랜"
   }
 }

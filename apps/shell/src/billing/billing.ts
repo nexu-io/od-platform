@@ -60,9 +60,10 @@ const placements = new Map<string, string>([
 ]);
 
 function pricingSource(hookId: string | undefined) {
-  return hookId === "bf_banner" || hookId === "bf_hero" || hookId === "bf_hub"
-    ? hookId
-    : "header_pricing";
+  if (hookId === "bf_banner") return "banner";
+  if (hookId === "bf_hero") return "hero";
+  if (hookId === "bf_hub") return "hub";
+  return "header_pricing";
 }
 
 function validRequest(request: CheckoutRequest) {
@@ -290,10 +291,7 @@ export function createBilling(options: Options) {
       ...(billing.available && billing.plan && { userPlan: billing.plan }),
     };
     const native = desktop?.hasMethod("window", "openExternal") ? desktop : undefined;
-    const detached =
-      !native &&
-      !openLink &&
-      (detachedPricing(product, mode) || campaignSelection.placement === "shell.accountOffer");
+    const detached = !native && !openLink && detachedPricing(product, mode);
     const popup = detached ? reservePricingWindow() : undefined;
     game?.setPopupBlocked(false);
     if (detached && !popup && !game) return hostOk({ opened: false });

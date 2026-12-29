@@ -2,7 +2,6 @@ import { bindGameDocument } from "../session/ogsd.ts";
 import { productionOrigin } from "../../../../registry/production-site.ts";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import { ogsdApi, ogsdBase, ogsdDual, ogsdOrigin } from "../../../../registry/ogsd-game.ts";
-import campaignFile from "../../../../registry/campaigns.json" with { type: "json" };
 import type { SessionAccount, TrackEvent } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { createProductBridge } from "../bridge/product-bridge.ts";
@@ -248,6 +247,25 @@ it.each(["/pricing-preview", "/pricing/annual?plan=plus", "/pricing/annual#plans
   },
 );
 
+const campaignFile = {
+  schemaVersion: 1,
+  campaigns: [
+    {
+      id: "winter",
+      revision: 1,
+      window: { startsAt: "2026-12-01T00:00:00Z", endsAt: "2026-12-11T00:00:00Z" },
+      audience: { products: ["motion"] },
+      copy: { default: "en", messages: { en: { title: "Winter offer" } } },
+      attribution: { utmCampaign: "winter", entrySource: "openmotion_manage_subscription" },
+      placements: {
+        "motion:launchModal": { cta: { kind: "console", medium: "modal" } },
+        "motion:explore.hero": { cta: { kind: "pricing", medium: "hero" } },
+        "motion:studio.upgrade": { cta: { kind: "pricing", medium: "header" } },
+      },
+    },
+  ],
+};
+
 it.each(["signed-out", "signed-in"] as const)(
   "routes the Motion launch offer to the console for a %s visitor",
   async (state) => {
@@ -271,7 +289,7 @@ it.each(["signed-out", "signed-in"] as const)(
       {
         hookId: "bf_modal_image",
         entryId,
-        attribution: { campaignId: "black_friday_2026", placement },
+        attribution: { campaignId: "winter", placement },
       },
       { name: "motion", trackingProduct: "openmotion" },
     );
@@ -284,12 +302,9 @@ it.each(["signed-out", "signed-in"] as const)(
       billing: "plan",
       od_entry_id: entryId,
       od_entry_source: "openmotion_manage_subscription",
-      utm_campaign: "black_friday_2026",
+      utm_campaign: "winter",
       utm_medium: "modal",
       utm_content: "launch",
-      od_bf_source_origin: shellOrigin,
-      od_bf_source_path: "/motion/explore",
-      od_bf_placement: "black_friday_modal",
     });
     expect(destination.searchParams.has("expectedAppUserId")).toBe(false);
   },
@@ -308,7 +323,7 @@ it("remembers native Motion campaign links without opening another page", async 
       {
         hookId: "bf_hero",
         entryId,
-        campaignId: "black_friday_2026",
+        campaignId: "winter",
         placement: "motion:explore.hero",
       },
       product,
@@ -317,7 +332,7 @@ it("remembers native Motion campaign links without opening another page", async 
   expect(JSON.parse(options.storage.get("billing.pending-checkout", "session")!)).toMatchObject({
     fields: {
       entry_id: entryId,
-      campaign_id: "black_friday_2026",
+      campaign_id: "winter",
       placement: "motion:explore.hero",
     },
     scope: { accountId: "one", workspaceId: "A" },
@@ -340,7 +355,7 @@ it.each([
     await campaigns.refresh();
     const { billing, options } = fixture({ campaigns });
     const result = billing.rememberCampaignCheckout(
-      { hookId: "bf_hero", entryId: id, campaignId: "black_friday_2026", placement },
+      { hookId: "bf_hero", entryId: id, campaignId: "winter", placement },
       { name: "motion", trackingProduct: "openmotion" },
     );
     expect(result).toMatchObject(code ? { ok: false, error: { code } } : { ok: true, data: null });
@@ -361,7 +376,7 @@ it("uses the active Motion studio offer for the existing Free gate", async () =>
   expect(Object.fromEntries(url().searchParams)).toMatchObject({
     targetPath: "/zh/pricing",
     od_entry_id: entryId,
-    utm_campaign: "black_friday_2026",
+    utm_campaign: "winter",
   });
 });
 
@@ -378,7 +393,7 @@ it("keeps the path, query and fragment from the registry for a product campaign 
     {
       hookId: "bf_hero",
       entryId,
-      attribution: { campaignId: "black_friday_2026", placement: "motion:explore.hero" },
+      attribution: { campaignId: "winter", placement: "motion:explore.hero" },
     },
     { name: "motion", trackingProduct: "openmotion" },
   );
@@ -388,12 +403,13 @@ it("keeps the path, query and fragment from the registry for a product campaign 
     offer: "annual",
     source: "studio",
     od_entry_id: entryId,
-    utm_campaign: "black_friday_2026",
+    utm_campaign: "winter",
     utm_medium: "hero",
   });
 });
 
 const active = {
+  // The pinned Motion event schema accepts only this campaign_id.
   id: "black_friday_2026",
   window: { startsAt: "2020-01-01T00:00:00Z", endsAt: "2035-01-01T00:00:00Z" },
   attribution: { utmCampaign: "winter", entrySource: "winter_campaign" },
