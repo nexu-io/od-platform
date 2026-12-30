@@ -101,28 +101,71 @@ function immutableAsset(request: IncomingMessage, reply: IncomingMessage) {
   );
 }
 
+const privateMediaPathPattern =
+  /^\/studio\/(?:motion-api\/assets\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/(?:file|thumbnail)|cloud-api\/assets\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/file|motion-api\/apps\/[\w-]+\/runs\/[\w-]+\/artifacts\/[\w.-]+)$/iu;
+const privateMediaTypePattern = /^(?:image|video|audio)\/[a-z0-9.+-]+$/u;
+
+function privateMediaRevalidation(request: IncomingMessage, reply: IncomingMessage) {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  if (![200, 206, 304].includes(reply.statusCode ?? 0) || reply.headers["set-cookie"]) return false;
+  const path = request.url?.split("?", 1)[0] ?? "";
+  if (path.includes("..") || !privateMediaPathPattern.test(path)) return false;
+  const etags = reply.headersDistinct["etag"];
+  if (etags?.length !== 1 || !etags[0]?.trim()) return false;
+  const media = reply.headersDistinct["content-type"];
+  if (media || reply.statusCode !== 304) {
+    const type = media?.[0]?.split(";", 1)[0]?.trim().toLowerCase();
+    if (media?.length !== 1 || !type || !privateMediaTypePattern.test(type)) return false;
+  }
+  const control = reply.headers["cache-control"];
+  if (!control || control.includes('"')) return false;
+  const directives = control
+    .toLowerCase()
+    .split(",")
+    .map((part) => part.trim());
+  return (
+    directives.includes("private") &&
+    directives.includes("no-cache") &&
+    !directives.some((part) => /^(?:public|no-store)(?:\s|=|$)/u.test(part))
+  );
+}
+
 function responseHeaders(
   reply: IncomingMessage,
   headers: OutgoingHttpHeaders,
   request?: IncomingMessage,
 ) {
-  const immutable = !!(
-    request &&
-    headers["cache-control"] &&
-    (headers["content-type"] || reply.statusCode === 304) &&
-    immutableAsset(request, reply)
-  );
-  restrictCaching(headers, immutable);
+  const hasCacheControl = Boolean(headers["cache-control"]);
+  const hasTypeOr304 = Boolean(headers["content-type"] || reply.statusCode === 304);
+  if (request && hasCacheControl && hasTypeOr304 && immutableAsset(request, reply)) {
+    restrictCaching(headers, "immutable");
+    return;
+  }
+  if (request && hasCacheControl && hasTypeOr304 && privateMediaRevalidation(request, reply)) {
+    restrictCaching(headers, "private-revalidate");
+    return;
+  }
+  restrictCaching(headers, false);
 }
 
-export function restrictCaching(headers: OutgoingHttpHeaders, immutable = false) {
+export function restrictCaching(
+  headers: OutgoingHttpHeaders,
+  policy: boolean | "immutable" | "private-revalidate" = false,
+) {
   delete headers["cdn-cache-control"];
   delete headers["cloudflare-cdn-cache-control"];
   delete headers["surrogate-control"];
   delete headers["access-control-max-age"];
-  // Browsers keep these for a year; one day bounds how long the edge serves a withdrawn file without a purge.
-  if (immutable) headers["cdn-cache-control"] = "public, max-age=86400";
-  else headers["cache-control"] = "no-store";
+  if (policy === true || policy === "immutable") {
+    // Browsers keep these for a year; one day bounds how long the edge serves a withdrawn file without a purge.
+    headers["cdn-cache-control"] = "public, max-age=86400";
+  } else if (policy === "private-revalidate") {
+    // Preserve ETag/304 conditional browser revalidation after real-time workspace auth while keeping bytes out of shared caches (OPEND-6234 / OPEND-10152).
+    headers["cache-control"] = "private, no-cache";
+    headers["cdn-cache-control"] = "no-store";
+  } else {
+    headers["cache-control"] = "no-store";
+  }
 }
 
 function studioVerifier(

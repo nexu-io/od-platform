@@ -481,6 +481,127 @@ it("keeps untrusted paths, private responses and non-assets out of the browser c
   await check(asset, code);
 });
 
+it.each([
+  [
+    "GET",
+    "/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/thumbnail?spec=w320",
+    200,
+    "image/webp",
+  ],
+  [
+    "GET",
+    "/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/file",
+    206,
+    "video/mp4",
+  ],
+  [
+    "HEAD",
+    "/studio/cloud-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/file",
+    200,
+    "audio/mpeg",
+  ],
+  ["GET", "/studio/motion-api/apps/drama-ad/runs/run_abc123/artifacts/final?v=1", 304, undefined],
+] as const)(
+  "preserves private, no-cache for ETag-revalidated private media %s %s (%i) without CDN caching",
+  async (method, target, code, type) => {
+    using site = await productionFixture(
+      flags,
+      undefined,
+      (_, res) => {
+        res
+          .writeHead(code, {
+            ...cdn,
+            "cache-control": "private, no-cache",
+            ...(type && { "content-type": type }),
+            etag: '"media-v1"',
+            vary: "Cookie, Authorization",
+          })
+          .end();
+      },
+      studioSite.proxyChain,
+    );
+    const reply = await site.read(
+      target,
+      {
+        host: new URL(studioSite.origin).host,
+        ...studioProof(key, target, method, visitor),
+      },
+      method,
+    );
+    expect(reply.status).toBe(code);
+    expect(reply.headers).toMatchObject({
+      "cache-control": "private, no-cache",
+      "cdn-cache-control": "no-store",
+      etag: '"media-v1"',
+      vary: "Cookie, Authorization",
+    });
+    expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
+    expect(reply.headers["surrogate-control"]).toBeUndefined();
+  },
+);
+
+it("forces no-store on private media routes when ETag, policy, method, or MIME type is unsafe", async () => {
+  const mediaTarget =
+    "/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/file";
+  let code = 200;
+  let upstream: Record<string, string | undefined> = {};
+  using site = await productionFixture(
+    flags,
+    undefined,
+    (_, res) => {
+      const headers: Record<string, string> = {
+        ...cdn,
+        "cache-control": "private, no-cache",
+        "content-type": "video/mp4",
+        etag: '"media-v1"',
+      };
+      for (const [k, v] of Object.entries(upstream)) {
+        if (v === undefined) delete headers[k];
+        else headers[k] = v;
+      }
+      res.writeHead(code, headers).end();
+    },
+    studioSite.proxyChain,
+  );
+  async function check(target: string, expected: number, method = "GET") {
+    const reply = await site.read(
+      target,
+      {
+        host: new URL(studioSite.origin).host,
+        ...studioProof(key, target, method, visitor),
+      },
+      method,
+    );
+    expect(reply.status).toBe(expected);
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect(reply.headers["cdn-cache-control"]).toBeUndefined();
+    expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
+  }
+  for (const target of [
+    "/studio/auth/session",
+    "/studio/motion-api/apps/drama-ad/runs/run_abc123/export.zip",
+    "/studio/motion-api/assets/not-a-uuid/versions/22222222-2222-4222-8222-222222222222/file",
+    "/studio/motion-api/apps/drama-ad/runs/run_abc123/artifacts/a..b",
+  ]) {
+    await check(target, 200);
+  }
+  await check(mediaTarget, 200, "POST");
+  for (code of [302, 404, 500]) await check(mediaTarget, code);
+  code = 200;
+  for (upstream of [
+    { etag: undefined },
+    { "set-cookie": "sid=1" },
+    { "cache-control": "private, no-store" },
+    { "cache-control": "private, max-age=3600" },
+    { "cache-control": "public, no-cache" },
+    { "cache-control": 'private, no-cache="Authorization"' },
+    { "content-type": "text/html; charset=utf-8" },
+    { "content-type": "application/json" },
+  ]) {
+    await check(mediaTarget, 200);
+  }
+});
+
 it("prevents an upgraded Studio connection from inheriting asset cache directives", async () => {
   using site = await productionFixture(flags, undefined, undefined, studioSite.proxyChain);
   site.upstreamServer.once("upgrade", (_, socket) => {
