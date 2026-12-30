@@ -101,8 +101,11 @@ function immutableAsset(request: IncomingMessage, reply: IncomingMessage) {
   );
 }
 
-const privateMediaPathPattern =
-  /^\/studio\/(?:motion-api\/assets\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/(?:file|thumbnail)|cloud-api\/assets\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/file|motion-api\/apps\/[\w-]+\/runs\/[\w-]+\/artifacts\/[\w.-]+)$/iu;
+const uuidSegment = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const privateMediaPathPattern = new RegExp(
+  `^\\/studio\\/(?:motion-api\\/assets\\/${uuidSegment}\\/versions\\/${uuidSegment}\\/(?:file|thumbnail)|cloud-api\\/assets\\/${uuidSegment}\\/versions\\/${uuidSegment}\\/file|motion-api\\/apps\\/[\\w-]+\\/runs\\/[\\w-]+\\/artifacts\\/[\\w.-]+)$`,
+  "iu",
+);
 const privateMediaTypePattern = /^(?:image|video|audio)\/[a-z0-9.+-]+$/u;
 
 function privateMediaRevalidation(request: IncomingMessage, reply: IncomingMessage) {

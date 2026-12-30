@@ -349,6 +349,35 @@ const cdn = {
   "Surrogate-Control": "max-age=3600",
 };
 
+async function readStudioCache(
+  site: Awaited<ReturnType<typeof productionFixture>>,
+  target: string,
+  method = "GET",
+) {
+  return site.read(
+    target,
+    {
+      host: new URL(studioSite.origin).host,
+      ...studioProof(key, target, method, visitor),
+    },
+    method,
+  );
+}
+
+async function readStudioCacheSnapshot(
+  site: Awaited<ReturnType<typeof productionFixture>>,
+  target: string,
+  method = "GET",
+) {
+  const reply = await readStudioCache(site, target, method);
+  return {
+    status: reply.status,
+    cacheControl: reply.headers["cache-control"],
+    cdn: reply.headers["cdn-cache-control"],
+    cfCdn: reply.headers["cloudflare-cdn-cache-control"],
+  };
+}
+
 it.each([
   ["GET", asset, 200, "text/javascript; charset=utf-8"],
   ["HEAD", asset + "?v=1", 200, "application/javascript"],
@@ -383,14 +412,7 @@ it.each([
       },
       studioSite.proxyChain,
     );
-    const reply = await site.read(
-      target,
-      {
-        host: new URL(studioSite.origin).host,
-        ...studioProof(key, target, method, visitor),
-      },
-      method,
-    );
+    const reply = await readStudioCache(site, target, method);
     expect(reply.status).toBe(code);
     expect(reply.headers).toMatchObject({
       "cache-control": immutable,
@@ -420,20 +442,14 @@ it("keeps untrusted paths, private responses and non-assets out of the browser c
     },
     studioSite.proxyChain,
   );
-  async function check(target: string, expected: number, method = "GET") {
-    const reply = await site.read(
-      target,
-      {
-        host: new URL(studioSite.origin).host,
-        ...studioProof(key, target, method, visitor),
-      },
-      method,
-    );
-    expect(reply.status).toBe(expected);
-    expect(reply.headers["cache-control"]).toBe("no-store");
-    expect(reply.headers["cdn-cache-control"]).toBeUndefined();
-    expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
-  }
+  const check = async (target: string, expected: number, method = "GET") => {
+    expect(await readStudioCacheSnapshot(site, target, method)).toEqual({
+      status: expected,
+      cacheControl: "no-store",
+      cdn: undefined,
+      cfCdn: undefined,
+    });
+  };
   for (const target of [
     "/studio/",
     "/studio/auth/session",
@@ -520,14 +536,7 @@ it.each([
       },
       studioSite.proxyChain,
     );
-    const reply = await site.read(
-      target,
-      {
-        host: new URL(studioSite.origin).host,
-        ...studioProof(key, target, method, visitor),
-      },
-      method,
-    );
+    const reply = await readStudioCache(site, target, method);
     expect(reply.status).toBe(code);
     expect(reply.headers).toMatchObject({
       "cache-control": "private, no-cache",
@@ -543,6 +552,7 @@ it.each([
 it("forces no-store on private media routes when ETag, policy, method, or MIME type is unsafe", async () => {
   const mediaTarget =
     "/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/file";
+  const malformedUuid = "a".repeat(36);
   let code = 200;
   let upstream: Record<string, string | undefined> = {};
   using site = await productionFixture(
@@ -563,24 +573,22 @@ it("forces no-store on private media routes when ETag, policy, method, or MIME t
     },
     studioSite.proxyChain,
   );
-  async function check(target: string, expected: number, method = "GET") {
-    const reply = await site.read(
-      target,
-      {
-        host: new URL(studioSite.origin).host,
-        ...studioProof(key, target, method, visitor),
-      },
-      method,
-    );
-    expect(reply.status).toBe(expected);
-    expect(reply.headers["cache-control"]).toBe("no-store");
-    expect(reply.headers["cdn-cache-control"]).toBeUndefined();
-    expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
-  }
+  const check = async (target: string, expected: number, method = "GET") => {
+    expect(await readStudioCacheSnapshot(site, target, method)).toEqual({
+      status: expected,
+      cacheControl: "no-store",
+      cdn: undefined,
+      cfCdn: undefined,
+    });
+  };
   for (const target of [
     "/studio/auth/session",
     "/studio/motion-api/apps/drama-ad/runs/run_abc123/export.zip",
     "/studio/motion-api/assets/not-a-uuid/versions/22222222-2222-4222-8222-222222222222/file",
+    `/studio/motion-api/assets/${malformedUuid}/versions/22222222-2222-4222-8222-222222222222/file`,
+    `/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/${malformedUuid}/thumbnail`,
+    `/studio/cloud-api/assets/${malformedUuid}/versions/22222222-2222-4222-8222-222222222222/file`,
+    `/studio/cloud-api/assets/11111111-1111-4111-8111-111111111111/versions/${malformedUuid}/file`,
     "/studio/motion-api/apps/drama-ad/runs/run_abc123/artifacts/a..b",
   ]) {
     await check(target, 200);
