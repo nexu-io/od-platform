@@ -107,10 +107,27 @@ const privateMediaPathPattern = new RegExp(
   "iu",
 );
 const privateMediaTypePattern = /^(?:image|video|audio)\/[a-z0-9.+-]+$/u;
+const privateMediaDestinations = new Set(["image", "video", "audio"]);
+
+function appendVary(headers: OutgoingHttpHeaders, token: string) {
+  const current = headers["vary"];
+  const list = (Array.isArray(current) ? current.join(",") : String(current ?? ""))
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (list.some((part) => part === "*" || part.toLowerCase() === token.toLowerCase())) return;
+  headers["vary"] = [...list, token].join(", ");
+}
 
 function privateMediaRevalidation(request: IncomingMessage, reply: IncomingMessage) {
   if (request.method !== "GET" && request.method !== "HEAD") return false;
   if (![200, 206, 304].includes(reply.statusCode ?? 0) || reply.headers["set-cookie"]) return false;
+  // Only embedded media subresources may revalidate; document/iframe/missing-header loads stay no-store so Back never restores signed-out media from bfcache.
+  const destinations = request.headersDistinct["sec-fetch-dest"];
+  const destination = destinations?.[0]?.trim().toLowerCase();
+  if (destinations?.length !== 1 || !destination || !privateMediaDestinations.has(destination)) {
+    return false;
+  }
   const path = request.url?.split("?", 1)[0] ?? "";
   if (path.includes("..") || !privateMediaPathPattern.test(path)) return false;
   const etags = reply.headersDistinct["etag"];
@@ -166,6 +183,7 @@ export function restrictCaching(
     // Preserve ETag/304 conditional browser revalidation after real-time workspace auth while keeping bytes out of shared caches (OPEND-6234 / OPEND-10152).
     headers["cache-control"] = "private, no-cache";
     headers["cdn-cache-control"] = "no-store";
+    appendVary(headers, "Sec-Fetch-Dest");
   } else {
     headers["cache-control"] = "no-store";
   }

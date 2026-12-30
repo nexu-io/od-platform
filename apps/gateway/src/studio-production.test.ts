@@ -353,12 +353,14 @@ async function readStudioCache(
   site: Awaited<ReturnType<typeof productionFixture>>,
   target: string,
   method = "GET",
+  extraHeaders: Record<string, string> = {},
 ) {
   return site.read(
     target,
     {
       host: new URL(studioSite.origin).host,
       ...studioProof(key, target, method, visitor),
+      ...extraHeaders,
     },
     method,
   );
@@ -368,8 +370,9 @@ async function readStudioCacheSnapshot(
   site: Awaited<ReturnType<typeof productionFixture>>,
   target: string,
   method = "GET",
+  extraHeaders: Record<string, string> = {},
 ) {
-  const reply = await readStudioCache(site, target, method);
+  const reply = await readStudioCache(site, target, method, extraHeaders);
   return {
     status: reply.status,
     cacheControl: reply.headers["cache-control"],
@@ -503,23 +506,32 @@ it.each([
     "/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/thumbnail?spec=w320",
     200,
     "image/webp",
+    "image",
   ],
   [
     "GET",
     "/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/file",
     206,
     "video/mp4",
+    "video",
   ],
   [
     "HEAD",
     "/studio/cloud-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/file",
     200,
     "audio/mpeg",
+    "audio",
   ],
-  ["GET", "/studio/motion-api/apps/drama-ad/runs/run_abc123/artifacts/final?v=1", 304, undefined],
+  [
+    "GET",
+    "/studio/motion-api/apps/drama-ad/runs/run_abc123/artifacts/final?v=1",
+    304,
+    undefined,
+    "video",
+  ],
 ] as const)(
-  "preserves private, no-cache for ETag-revalidated private media %s %s (%i) without CDN caching",
-  async (method, target, code, type) => {
+  "preserves private, no-cache for embedded private media %s %s (%i, dest=%s) without CDN caching",
+  async (method, target, code, type, dest) => {
     using site = await productionFixture(
       flags,
       undefined,
@@ -536,20 +548,20 @@ it.each([
       },
       studioSite.proxyChain,
     );
-    const reply = await readStudioCache(site, target, method);
+    const reply = await readStudioCache(site, target, method, { "sec-fetch-dest": dest });
     expect(reply.status).toBe(code);
     expect(reply.headers).toMatchObject({
       "cache-control": "private, no-cache",
       "cdn-cache-control": "no-store",
       etag: '"media-v1"',
-      vary: "Cookie, Authorization",
+      vary: "Cookie, Authorization, Sec-Fetch-Dest",
     });
     expect(reply.headers["cloudflare-cdn-cache-control"]).toBeUndefined();
     expect(reply.headers["surrogate-control"]).toBeUndefined();
   },
 );
 
-it("forces no-store on private media routes when ETag, policy, method, or MIME type is unsafe", async () => {
+it("forces no-store on private media routes when Sec-Fetch-Dest, ETag, policy, method, or MIME type is unsafe", async () => {
   const mediaTarget =
     "/studio/motion-api/assets/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222/file";
   const malformedUuid = "a".repeat(36);
@@ -573,14 +585,28 @@ it("forces no-store on private media routes when ETag, policy, method, or MIME t
     },
     studioSite.proxyChain,
   );
-  const check = async (target: string, expected: number, method = "GET") => {
-    expect(await readStudioCacheSnapshot(site, target, method)).toEqual({
+  const check = async (
+    target: string,
+    expected: number,
+    method = "GET",
+    extraHeaders: Record<string, string> = { "sec-fetch-dest": "video" },
+  ) => {
+    expect(await readStudioCacheSnapshot(site, target, method, extraHeaders)).toEqual({
       status: expected,
       cacheControl: "no-store",
       cdn: undefined,
       cfCdn: undefined,
     });
   };
+  for (const extraHeaders of [
+    {},
+    { "sec-fetch-dest": "document" },
+    { "sec-fetch-dest": "iframe" },
+    { "sec-fetch-dest": "empty" },
+    { "sec-fetch-dest": "image, document" },
+  ]) {
+    await check(mediaTarget, 200, "GET", extraHeaders);
+  }
   for (const target of [
     "/studio/auth/session",
     "/studio/motion-api/apps/drama-ad/runs/run_abc123/export.zip",
@@ -608,6 +634,11 @@ it("forces no-store on private media routes when ETag, policy, method, or MIME t
   ]) {
     await check(mediaTarget, 200);
   }
+  upstream = { "clear-site-data": '"cache"', "content-type": "application/json" };
+  const logout = await readStudioCache(site, "/studio/auth/logout", "POST");
+  expect(logout.status).toBe(200);
+  expect(logout.headers["cache-control"]).toBe("no-store");
+  expect(logout.headers["clear-site-data"]).toBe('"cache"');
 });
 
 it("prevents an upgraded Studio connection from inheriting asset cache directives", async () => {
