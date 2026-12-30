@@ -191,6 +191,30 @@ it("registers the same gateway digest with a distinct key per target", async () 
       buildUrl: "https://github.com/example/gateway/actions/runs/17",
     },
   });
+  const studio = {
+    ...env,
+    ORBIT_APP_ID: "studio-app",
+    ORBIT_IDEMPOTENCY_SCOPE: "studio-app",
+    ORBIT_BUILD_TOKEN: "studio-fixture",
+    ORBIT_RELEASE_SOURCE_SHA: sha,
+    ORBIT_RELEASE_BUILD_ID: expected.body.buildId,
+  };
+  await expect(run("bash", [script, "studio"], { env: studio, timeout: 4000 })).rejects.toThrow(
+    "Gateway provenance verification failed",
+  );
+  for (const attempt of ["2", "3"]) {
+    await run("bash", [script, "studio"], {
+      env: { ...studio, FIXTURE_SIGNER: "production-gateway", GITHUB_RUN_ATTEMPT: attempt },
+      timeout: 4000,
+    });
+  }
+  const release = {
+    ...expected,
+    authorization: "Bearer studio-fixture",
+    key: "example/gateway:42.2:studio-app",
+    body: { ...expected.body, appId: "studio-app" },
+  };
+  expect(requests.slice(7)).toEqual([release, release]);
   const summaryText = readFileSync(summary, "utf8");
   for (const warning of ["missing-receipt", "map-mismatch", "missing-metadata"]) {
     expect(summaryText).toContain(`shell@${digest}: ${warning}`);

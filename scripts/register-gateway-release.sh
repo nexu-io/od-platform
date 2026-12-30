@@ -10,6 +10,7 @@ source_sha="${ORBIT_RELEASE_SOURCE_SHA:-$GITHUB_SHA}"
 source "$(dirname "$0")/lib/verify-attestation.sh"
 case "${1:-gateway}" in
   gateway) signer=gateway-release ;;
+  studio) signer=production-gateway ;;
   staging) signer=publish-staging-release ;;
   *) echo "Unknown gateway signer" >&2; exit 1 ;;
 esac

@@ -90,13 +90,12 @@ The CLI and gateway encode it losslessly as `prod-sha256-<hex>` in the schema
 
 ## Build the dedicated production Studio gateway
 
-Use **Publish gateway image** on `main` after the dedicated Studio runtime
-([#438](https://github.com/nexu-io/od-platform/pull/438)) and this workflow
-are both on the reviewed main commit. Use the standalone main port of the runtime.
-A feature branch SHA cannot be published here.
-Confirm the approved 40-character lowercase SHA is still the main tip and that
-the approval covers publishing the Studio image. Do not substitute the current tip
-automatically if it changes.
+**Publish gateway image** builds Studio independently of the ordinary composed
+image on each push to `main`. Both the automatic path and an explicit Studio
+dispatch require a merged main PR approved on its final head with no outstanding
+change request. The read-only review job runs before `production-studio`.
+A superseded push skips Studio publication when a newer main commit is detected.
+A stale manual dispatch fails. Never substitute a newer SHA for the approved one.
 
 After approval, set `APPROVED_PLATFORM_SHA` to that exact commit and run:
 
@@ -110,9 +109,6 @@ gh workflow run publish-gateway-image.yml --repo nexu-io/od-platform --ref main 
 All manual switches default off. Main pushes still compose Motion. For a
 manual composed image select `compose_motion=true` explicitly. An empty
 `studio_source` with all switches off selects the ordinary standalone image.
-A nonempty `studio_source` requires a merged main PR with approval on its final
-head and no outstanding change request. The read-only review job precedes
-`production-studio`. Production build authorization is a separate operator check.
 The workflow rejects mixed modes and
 mismatched revisions. Before building it checks for the Studio Dockerfile
 argument. It builds the `runtime` target for `linux/amd64` with
@@ -123,25 +119,23 @@ runtime ID, Linux/amd64 image metadata, Studio label and revision, and pushes on
 `ghcr.io/nexu-io/od-platform-gateway:prod-studio-<sha>-<run>-<attempt>`.
 It pulls the digest, checks the shared files, and verifies build provenance
 for this exact run and attempt.
-No signing key or Orbit credentials are required.
 
-Keep the successful `production-studio / build` and `production-studio / publish`
-run, the digest in the summary and `studio-receipt-<run>-<attempt>/receipt.json`.
-Discard results from incomplete runs. For a separately approved registration:
+The smoke job pulls that digest anonymously and probes health and readiness
+inside a network-isolated container with a disposable test signing key. Keep
+the digest and `studio-receipt-<run>-<attempt>/receipt.json` for audit.
 
-1. Match the dispatch SHA, run, attempt and tag to the receipt. Verify the digest
-   against the tag and the GitHub attestation for `production-gateway.yml` at
-   that main SHA and the original run attempt. Use the immutable
-   `release.artifact.uri` ending in `@sha256:…`.
-2. Confirm that `destination` is `od-platform-gateway-studio` and resolve its
-   dedicated production Orbit application ID with the platform owner. Stop if it
-   is absent, shared, or targets another release. Verify its registration and
-   deployment policies before proceeding.
-3. The receipt's `release` object contains `sourceRef`, `sourceSha`, `buildId`,
-   `buildUrl` and the container `artifact`. The separate registration owner adds
-   the verified `appId` after approval. This workflow never contacts Orbit or
-   deploys. Never pass this receipt to **Register production gateway host**,
-   Cover, fixed Test or the sm Test registration path.
+Set `ORBIT_OD_STUDIO_APP_ID` in the repository or the `orbit-test` environment
+to the dedicated Studio application ID. Configure `ORBIT_OD_STUDIO_BUILD_TOKEN`
+as its build-only secret in `orbit-test`. The registration step checks provenance
+again against `production-gateway.yml` and posts the digest to Orbit's releases
+endpoint. Missing credentials fail registration when an app ID is configured.
+Rerun the failed job to reuse the publisher's build ID and app-scoped idempotency
+key. A full rebuild produces a new build ID.
+
+Deployment still requires separate manual approval. This workflow makes no
+Studio deployment request and leaves auto-deploy settings unchanged. Unset
+`ORBIT_OD_STUDIO_APP_ID` at both scopes to skip registration. Revert the
+automatic Studio build PR to stop building Studio on push.
 
 ## Reader configuration
 

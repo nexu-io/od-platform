@@ -13,10 +13,12 @@ verify_attestation() {
 }
 
 verify_gateway_run() {
-  jq -e --arg url "https://github.com/nexu-io/od-platform/actions/runs/$2/attempts/$3" '
+  local event="${GITHUB_EVENT_NAME:-workflow_dispatch}"
+  [[ "$event" == workflow_dispatch || "$event" == push ]] || return 1
+  jq -e --arg event "$event" --arg url "https://github.com/nexu-io/od-platform/actions/runs/$2/attempts/$3" '
   any(.[].verificationResult.statement.predicate;
     .runDetails.metadata.invocationId == $url and
     .buildDefinition.externalParameters.workflow.path == ".github/workflows/publish-gateway-image.yml" and
-    .buildDefinition.internalParameters.github.event_name == "workflow_dispatch" and
+    .buildDefinition.internalParameters.github.event_name == $event and
     .buildDefinition.internalParameters.github.repository_id == "1482228800")' "$1" >/dev/null
 }
