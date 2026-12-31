@@ -164,8 +164,8 @@ routes or inherit stable browser storage. No Test or production stable pointer
 operation runs on this path. Private store latency must be measured in the Test pilot before wider use.
 Revocation checks do not use a positive authorization cache.
 
-The trusted main workflow polls registered same-repository PRs every five
-minutes (best effort) and also supports dispatch on main. It reads PR metadata
+The trusted main workflow polls registered same-repository PRs at 37 minutes
+past each hour (best effort). It also supports dispatch on main. It reads PR metadata
 with the workflow's ephemeral read-only token, never checks out candidate code,
 and uses the dedicated Test-only OIDC role only to create immutable
 `revocations/<host>/<issued-sha>` markers if a PR closes or its head changes.

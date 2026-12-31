@@ -226,7 +226,7 @@ describe(".github/dependabot.yml", () => {
 it("writes only immutable Test preview revocation markers from trusted lifecycle events", () => {
   const caller = readFileSync(join(WORKFLOWS, "pr-preview-revoke.yml"), "utf8");
   const writer = readFileSync(join(WORKFLOWS, "revoke-preview-record.yml"), "utf8");
-  expect(caller).toContain('cron: "*/5 * * * *"');
+  expect(caller).toContain('cron: "37 * * * *"');
   expect(caller).toContain("workflow_dispatch:");
   expect(caller + writer).not.toContain("pull_request_target");
   expect(caller).toContain("name: Revoke frontend PR preview (Test)");

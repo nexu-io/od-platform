@@ -2,7 +2,7 @@ name: Revoke frontend PR preview (Test)
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "37 * * * *"
   workflow_dispatch:
 
 permissions: {}
