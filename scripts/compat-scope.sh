@@ -23,5 +23,17 @@ if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$GITHUB_SHA" ]] &&
     esac
   done < "$paths"
 fi
+# GitHub filters PR paths against the merge base, while offline scope uses the merged tree.
+if [[ "$GITHUB_EVENT_NAME" == pull_request && -n "${BLOCKING_PATHS:-}" ]]; then
+  patterns=$(yq -er '.[]' <<< "$BLOCKING_PATHS")
+  mapfile -t filters <<< "$patterns"
+  head=$(jq -r '.pull_request.head.sha // empty' "$GITHUB_EVENT_PATH")
+  commits=$(jq -r '.pull_request.commits // 0' "$GITHUB_EVENT_PATH")
+  if [[ ! "$base" =~ ^[0-9a-f]{40}$ || ! "$head" =~ ^[0-9a-f]{40}$ ]] ||
+     (( commits > 1000 )) ||
+     ! git --glob-pathspecs diff --quiet --no-renames "$base...$head" -- "${filters[@]}"; then
+    scope=blocking
+  fi
+fi
 echo "scope=$scope" >> "$GITHUB_OUTPUT"
 printf 'Offline compatibility scope — %s at %s, event %s.\n' "$scope" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" >> "$GITHUB_STEP_SUMMARY"
