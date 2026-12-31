@@ -202,6 +202,6 @@ jobs:
               echo "Verified existing $name@$version; skipping publication."
               continue
             fi
-            npm publish "$tarball" --tag="$dist_tag" --access public --provenance --ignore-scripts --registry=https://registry.npmjs.org/
+            npm publish "$tarball" --tag="$dist_tag" --access public --provenance=false --ignore-scripts --registry=https://registry.npmjs.org/
             bash check-release-publication.sh "$tarball" --wait
           done
