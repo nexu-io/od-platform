@@ -42,7 +42,7 @@ it("requires an explicit production-only manual dispatch on main", () => {
 
 const check = (text: string) => checkWorkflows(new Map([[name, text]]));
 
-it("grants writes only to the guarded publisher and attests the single production tag", () => {
+it("grants writes only to the guarded publisher and verifies the single production tag", () => {
   expect(check(workflow)).toEqual([]);
   for (const mutated of [
     workflow.replace("workflow_call:", "workflow_dispatch:"),
@@ -57,8 +57,6 @@ it("grants writes only to the guarded publisher and attests the single productio
   expect(jobs.publish.permissions).toEqual({
     contents: "read",
     packages: "write",
-    attestations: "write",
-    "id-token": "write",
   });
   expect(workflow).toContain("OD_PROD_REMOTE_HOST=1");
   expect(workflow).toContain(
@@ -67,8 +65,8 @@ it("grants writes only to the guarded publisher and attests the single productio
   expect(workflow.match(/docker push .+/g)).toEqual([
     'docker push "$tag" | tee "$RUNNER_TEMP/production-push.log"',
   ]);
-  expect(workflow).toContain("actions/attest-build-provenance@");
-  expect(workflow).toContain("subject-digest: ${{ steps.push.outputs.digest }}");
+  expect(workflow).toContain("record_gateway_build production-gateway");
+  expect(workflow).toContain("DIGEST: ${{ steps.push.outputs.digest }}");
   expect(workflow).toContain("production-host-receipt.sh");
   expect(workflow).not.toMatch(
     /latest|ORBIT_|register-gateway|aws-actions|secrets\.|kubectl|helm /,

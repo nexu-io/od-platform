@@ -17,14 +17,11 @@ esac
 git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
 bash scripts/releases/verify-main-approval.sh "$SOURCE"
 
+source scripts/lib/verify-build.sh
 run="$api/actions/runs/$BUILD_RUN"
 attempt="$run/attempts/$BUILD_ATTEMPT"
-gh api "$attempt" | jq -e --arg sha "$SOURCE" --argjson run "$BUILD_RUN" --argjson k "$BUILD_ATTEMPT" '
-  .id == $run and .run_attempt == $k and .workflow_id == 443137702 and
-  .status == "completed" and .conclusion == "success" and
-  .repository.id == 1482228800 and .head_repository.id == 1482228800 and
-  .repository.full_name == "nexu-io/od-platform" and .head_branch == "main" and .head_sha == $sha and
-  .event == "workflow_dispatch" and .path == ".github/workflows/publish-gateway-image.yml" and
+verify_build_run publish-gateway-image workflow_dispatch "$SOURCE" "$BUILD_RUN" "$BUILD_ATTEMPT" |
+  jq -e --arg sha "$SOURCE" '.workflow_id == 443137702 and
   any(.referenced_workflows[]; .sha == $sha and .ref == "refs/heads/main" and
     .path == ("nexu-io/od-platform/.github/workflows/production-gateway.yml@" + $sha))' >/dev/null
 gh api "$attempt/jobs?per_page=100" | jq -e --arg sha "$SOURCE" --argjson run "$BUILD_RUN" --argjson k "$BUILD_ATTEMPT" '
@@ -35,14 +32,7 @@ gh api "$attempt/jobs?per_page=100" | jq -e --arg sha "$SOURCE" --argjson run "$
 
 tag="$image:prod-host-$SOURCE-$BUILD_RUN-$BUILD_ATTEMPT"
 name="production-receipt-$BUILD_RUN-$BUILD_ATTEMPT"
-artifact=$(gh api "$run/artifacts?name=$name" |
-  jq -er --arg name "$name" --arg sha "$SOURCE" --argjson run "$BUILD_RUN" '
-    select(.total_count == 1 and (.artifacts | length) == 1) | .artifacts[0] |
-    select(.name == $name and .expired == false and .workflow_run.id == $run and
-      .workflow_run.repository_id == 1482228800 and .workflow_run.head_repository_id == 1482228800 and
-      .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha and
-      (.id | type == "number" and . > 0 and . == floor) and
-      (.digest | test("\\Asha256:[0-9a-f]{64}\\z"))) | [.id,.digest] | @tsv')
+artifact=$(build_artifact "$BUILD_RUN" "$SOURCE" "$name")
 IFS=$'\t' read -r id checksum <<< "$artifact"
 work=$(mktemp -d "$RUNNER_TEMP/verified-host.XXXXXXXX")
 gh api "$api/actions/artifacts/$id/zip" > "$work/receipt.zip"
@@ -50,12 +40,7 @@ test "sha256:$(sha256sum "$work/receipt.zip" | cut -d' ' -f1)" = "$checksum"
 test "$(unzip -Z1 "$work/receipt.zip")" = receipt.json
 unzip -p "$work/receipt.zip" receipt.json > "$work/receipt.json"
 
-source scripts/lib/verify-attestation.sh
-verify_attestation "oci://$image@$DIGEST" production-gateway "$SOURCE" "$work/provenance.json"
-verify_gateway_run "$work/provenance.json" "$BUILD_RUN" "$BUILD_ATTEMPT"
-
-docker buildx imagetools inspect "$tag" --raw > "$work/tag-manifest"
-test "sha256:$(sha256sum "$work/tag-manifest" | cut -d' ' -f1)" = "$DIGEST"
+verify_registry_digest "$tag" "$DIGEST"
 docker pull "$image@$DIGEST"
 container=$(docker create "$image@$DIGEST")
 trap 'docker rm "$container" >/dev/null' EXIT

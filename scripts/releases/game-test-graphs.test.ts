@@ -34,7 +34,7 @@ import { tempDirectory } from "../lib/temp-directory.ts";
 import { buildGameFixtures, gameFixtures } from "./game-test-graphs.ts";
 import {
   sharedRegistry,
-  signer,
+  workflow,
   source,
   fixtures,
   publisher,
@@ -62,37 +62,71 @@ function install(root: string, label: string, environment = "test", overrides = 
       encoding: "utf8",
       env: {
         PATH: `${fixtures}:${dirname(process.execPath)}:/usr/bin:/bin`,
-        FIXTURE_SIGNER: signer,
+        OD_RELEASE_BUILDS: "a".repeat(40) + ":42.2",
+        FIXTURE_WORKFLOW: workflow,
         ...overrides,
       },
     },
   );
 }
 
-it("installs exactly the two rebuilt Test Game graphs with the main platform signer", async () => {
+it("installs exactly the two rebuilt Test Game graphs with the main platform workflow", async () => {
   using temp = tempDirectory("game-test-install-");
   const root = join(temp.path, "build");
   await buildGameFixtures(root);
   await expect(buildGameFixtures(root)).rejects.toThrow("EEXIST");
-  for (const { label, graph } of gameFixtures) {
-    const result = install(temp.path, label);
+  for (const { label, graph, descriptor } of gameFixtures) {
+    const result = install(temp.path, label, "test", {
+      FIXTURE_ARTIFACT: JSON.stringify({ digest: "sha256:" + descriptor }),
+      OD_RELEASE_BUILDS: graph + "=" + source + ":42.2," + "b".repeat(64) + "=" + source + ":17.1",
+    });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(graph);
   }
 });
 
-it("fails closed on missing or unrelated attestations and wrong deployment scopes", async () => {
+it.each([
+  { FIXTURE_ARTIFACT: '{"digest":null}' },
+  { FIXTURE_WORKFLOW: "publish-staging-release" },
+  { OD_RELEASE_BUILDS: "" },
+  { OD_RELEASE_BUILDS: gameFixtures[0].graph + "=" + source + ":42.2" },
+  {
+    OD_RELEASE_BUILDS: [1, 2]
+      .map((id) => gameFixtures[1].graph + "=" + source + ":42." + id)
+      .join(","),
+  },
+  { OD_RELEASE_BUILDS: source + ":41.2" },
+  { FIXTURE_SOURCE: "b".repeat(40) },
+  ...[
+    { id: 43 },
+    { head_branch: "test" },
+    { head_sha: null },
+    { event: "push" },
+    { repository: { id: 1 } },
+    { head_repository: { id: 1 } },
+    { conclusion: "failure" },
+    { status: "in_progress" },
+    { run_attempt: 3 },
+  ].map((change) => ({ FIXTURE_RUN: JSON.stringify(change) })),
+  ...[
+    { digest: "sha256:" + "a".repeat(64) },
+    { expired: true },
+    { name: "other" },
+    { workflow_run: { id: 13 } },
+  ].map((change) => ({ FIXTURE_ARTIFACT: JSON.stringify(change) })),
+])("rejects unrelated or incomplete build evidence %j before installation", async (overrides) => {
   using temp = tempDirectory("game-test-reject-");
   await buildGameFixtures(join(temp.path, "build"));
-  for (const overrides of [
-    { FIXTURE_ATTESTATION: "unsigned" },
-    { FIXTURE_SIGNER: "publish-staging-release" },
-  ]) {
-    const result = install(temp.path, "N", "test", overrides);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("provenance verification failed");
-  }
+  const result = install(temp.path, "N", "test", overrides);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("provenance verification failed");
+  expect(existsSync(join(temp.path, "store", "releases", gameFixtures[1].graph))).toBe(false);
+});
+
+it("rejects Test fixtures in the wrong deployment scope", async () => {
+  using temp = tempDirectory("game-test-scope-");
+  await buildGameFixtures(join(temp.path, "build"));
   for (const env of ["local", "staging", "prod"])
     expect(install(temp.path, "N", env).status).toBe(1);
   expect(existsSync(join(temp.path, "store", "releases", gameFixtures[1].graph))).toBe(false);
@@ -104,8 +138,8 @@ it("checks both descriptors, files, builder SHA and role before the first write"
   await buildGameFixtures(build);
   const archive = fakeArchive(temp.path);
   for (const overrides of [
-    { FIXTURE_SIGNER: "ci" },
-    { FIXTURE_ATTESTATION: "unsigned" },
+    { FIXTURE_WORKFLOW: "ci" },
+    { FIXTURE_ARTIFACT: '{"digest":null}' },
     { FIXTURE_SOURCE: "b".repeat(40) },
   ])
     expect(archive(overrides).stderr).toContain("provenance verification failed");
@@ -183,7 +217,7 @@ async function testApp(root: string) {
     shellDir,
   ];
   const run = (args: string[], overrides = {}) =>
-    exec({ FIXTURE_SIGNER: "build-test-app", ...overrides }, cli(args));
+    exec({ FIXTURE_WORKFLOW: "build-test-app", ...overrides }, cli(args));
   const ok = (args: string[]) => {
     const result = run(args);
     expect(result.stderr).toBe("");
@@ -197,7 +231,7 @@ async function testApp(root: string) {
     writeFileSync(join(build, "assets/lazy.js"), label);
     const version = ok(["pack", "--build", build, "--artifact", dir, "--source", sha]);
     const installArgs = ["install", ...scope, "--artifact", dir];
-    expect(run(installArgs, { FIXTURE_SIGNER: signer }).status).toBe(1);
+    expect(run(installArgs, { FIXTURE_WORKFLOW: workflow }).status).toBe(1);
     expect(ok(installArgs)).toBe(version);
     const release = JSON.parse(readFileSync(join(dir, "release.json"), "utf8"));
     const args = ["archive", "--to", version, "--builder", source, "--source", sha];
@@ -206,7 +240,7 @@ async function testApp(root: string) {
   return { build, store, shellDir, registryFile, run, ok, scope, prepare, cli };
 }
 
-it("publishes signed multi-file graphs, switches two Test gateways and keeps old assets", async () => {
+it("publishes verified multi-file graphs, switches two Test gateways and keeps old assets", async () => {
   using temp = tempDirectory("test-app-delivery-");
   const root = temp.path;
   const { store, shellDir, registryFile, run, ok, scope, prepare, cli } = await testApp(root);
@@ -214,7 +248,7 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   for (const overrides of [
     { FIXTURE_ROLE: publisher.replace("game", "other") },
     { FIXTURE_SOURCE: previous.sha },
-    { FIXTURE_ATTESTATION: "unsigned" },
+    { FIXTURE_ARTIFACT: '{"digest":null}' },
   ])
     expect(run([...previous.args, ...scope], overrides).status).toBe(1);
   expect(run([...previous.args, "--environment", "prod"]).status).toBe(1);
@@ -411,7 +445,7 @@ async function rejectMotionTargets(
   run: (args: string[], overrides?: object) => Promise<unknown>,
   args: string[],
 ) {
-  await expect(run(args, { FIXTURE_SIGNER: "ci" })).rejects.toMatchObject({
+  await expect(run(args, { FIXTURE_WORKFLOW: "ci" })).rejects.toMatchObject({
     stderr: expect.stringContaining("provenance verification failed"),
   });
   for (const invalid of [
@@ -541,7 +575,7 @@ it("checks serialized UTF-8 bytes before signing and refuses pinned rehearsal gr
   await buildGameFixtures(root);
   const { label, graph } = gameFixtures[0];
   const dir = join(root, label);
-  const overrides = { FIXTURE_SIGNER: signer };
+  const overrides = { FIXTURE_WORKFLOW: workflow };
   expect(run(["install", ...scope, "--artifact", dir], overrides).status).toBe(0);
   const product = JSON.parse(readFileSync(join(dir, "release.json"), "utf8")).source;
   expect(
@@ -588,7 +622,7 @@ async function motionCli(root: string) {
   const exec = fakeArchive(root);
   const role = {
     FIXTURE_ROLE: publisher.replace("game-artifact", "motion-artifact"),
-    FIXTURE_SIGNER: "build-test-app",
+    FIXTURE_WORKFLOW: "build-test-app",
   };
   const installMotion = (artifact = graph, revision = body.source, overrides = {}) =>
     exec({ ...role, ...overrides }, [
@@ -667,8 +701,8 @@ it("rejects Test Motion archive and pointer scope mismatches", async () => {
     store,
   } = await motionCli(root);
   for (const invalid of [
-    { FIXTURE_SIGNER: "ci" },
-    { FIXTURE_ATTESTATION: "unsigned" },
+    { FIXTURE_WORKFLOW: "ci" },
+    { FIXTURE_ARTIFACT: '{"digest":null}' },
     { FIXTURE_SOURCE: "b".repeat(40) },
   ])
     expect(installMotion(graph, body.source, invalid).stderr).toContain("provenance");
@@ -677,7 +711,7 @@ it("rejects Test Motion archive and pointer scope mismatches", async () => {
   expect(installMotion().stdout.trim()).toBe(graph.version);
   expect(exec(role, archive).status).toBe(1);
   expect(publish({ FIXTURE_ROLE: publisher }).stderr).toContain("dedicated Test publisher");
-  expect(publish({ FIXTURE_SIGNER: "ci" }).stderr).toContain("provenance");
+  expect(publish({ FIXTURE_WORKFLOW: "ci" }).stderr).toContain("provenance");
   expect(publish({ FIXTURE_SOURCE: "b".repeat(40) }).stderr).toContain("provenance");
   await writeJson(registryFile, { ...registry, motionTestPartition: undefined });
   expect(publish().stderr).toContain("registry partition");
@@ -713,7 +747,7 @@ it("rejects Test Motion archive and pointer scope mismatches", async () => {
   );
 }, 30000);
 
-it("installs and archives two signed Test Motion builds, rolls back and rejects conflicts", async () => {
+it("installs and archives two verified Test Motion builds, rolls back and rejects conflicts", async () => {
   using temp = tempDirectory("test-motion-publish-");
   const root = temp.path;
   const { exec, role, archive, partition, publish, status, activate, graph, installMotion, key } =

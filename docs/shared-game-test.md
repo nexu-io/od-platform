@@ -131,23 +131,24 @@ hosts, admission, certificates, shared services or any production uncertainty.
    Test **registration**. Confirm it is approved, automatic deployment is off and the
    serving digest will stay pinned. Otherwise stop and obtain an approved build path.
    The manual run registers a release without deploying it. Verify the
-   `gateway-release.yml` attestation, archived digest, smoke result, platform SHA,
+   `gateway-release.yml` build run, archived digest, smoke result, platform SHA,
    [Motion pin](../compose/motion-pin.json) and host verification. Ordinary images omit
    the descriptor. Have infra register the digest on the dedicated Test target through
    its approved path. Release IDs are application-specific. Never retag or deploy the
    fixed or lane target.
-2. **Game, 10–25 min per build.** Retain two distinct approved compatible signed graphs.
-   Dispatch [Build signed fixed Test App](../.github/workflows/build-test-app.yml) on
+2. **Game, 10–25 min per build.** Retain two distinct approved compatible verified graphs.
+   Dispatch [Build fixed Test App](../.github/workflows/build-test-app.yml) on
    platform main with `app=game` and the exact reviewed 40-character tip from
    `git ls-remote --exit-code https://github.com/nexu-io/opengame.git refs/heads/main`.
    If the [registered branch](../registry/test-app-builds.json) advances before the
    workflow checks it, review the new tip before retrying. Stop if the ref disappears.
-   Retain an already attested fallback from when its source was eligible. Record both
-   builder SHAs, source SHAs, workflow runs, versions and descriptor hashes.
+   Retain an already verified fallback from when its source was eligible. Record both
+   builder SHAs, source SHAs, workflow runs, attempts, versions and descriptor hashes.
+   Set [`OD_RELEASE_BUILDS`](artifact-provenance.md#app-descriptors) for both graphs.
 3. **Stage, 10–20 min.** Keep ingress direct. Bring up the isolated API and gateway,
    check egress and reader access, and extract all of `/app/shell` from each replica.
    Match the two `.od-motion-host.json` SHAs and fingerprints to the build evidence.
-   Use the rendered registry, protected local store and each signed `app-release`
+   Use the rendered registry, protected local store and each verified `app-release`
    artifact. Use the [App publisher session](test-app-release.md) only for archive.
    In Bash, run the last two commands for each graph and record each version.
 

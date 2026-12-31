@@ -5,6 +5,8 @@ on:
     outputs:
       digest:
         value: ${{ jobs.publish.outputs.digest }}
+      verified:
+        value: ${{ jobs.publish.outputs.verified }}
       build_id:
         value: ${{ jobs.publish.outputs.build_id }}
 
@@ -72,6 +74,7 @@ jobs:
     needs: build
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+      verified: ${{ steps.verify.outputs.verified }}
       build_id: ${{ steps.push.outputs.build_id }}
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
@@ -84,8 +87,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      attestations: write
-      id-token: write
     env:
       IMAGE: ghcr.io/nexu-io/od-platform-gateway
     steps:
@@ -113,6 +114,7 @@ jobs:
           else
             test "$(gh api repos/nexu-io/od-platform/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
           fi
+          : "${IMAGE:?}"
           archive="$RUNNER_TEMP/runtime/production-host.tar"
           test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$ARCHIVE_SHA"
           docker load -i "$archive"
@@ -145,27 +147,19 @@ jobs:
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "build_id=nexu-io/od-platform:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: steps.push.outputs.digest != ''
-        with:
-          create-storage-record: false
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-      - name: Verify the published digest and source revision
+      - name: Verify the published manifest for this build attempt
+        id: verify
         if: steps.push.outputs.digest != ''
         env:
-          GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          source scripts/lib/verify-attestation.sh
+          source scripts/lib/verify-build.sh
+          variant=prod-host
+          if [[ -n "$STUDIO_SOURCE" ]]; then variant=prod-studio; fi
+          record_gateway_build production-gateway "$IMAGE:$variant-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$DIGEST"
           if [[ -n "$STUDIO_SOURCE" ]]; then
-            verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA" "$RUNNER_TEMP/provenance.json"
-            verify_gateway_run "$RUNNER_TEMP/provenance.json" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             echo "Studio gateway: \`$IMAGE@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
-          else
-            verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.push.outputs.digest != ''

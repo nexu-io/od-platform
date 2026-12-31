@@ -3,31 +3,26 @@ import { isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { workflowGuards } from "./lib/workflow-guards.ts";
 
-const attest = ["id-token", "attestations"];
-const publish = [...attest, "packages"];
+const packages = ["packages"];
+const publish = ["id-token", ...packages];
 const index = ["contents"];
 const oidc = ["id-token"];
 const writes = new Map<string, string[]>([
-  ["build-game-test.yml/build", attest],
-  ["build-test-app.yml/attest", attest],
-  ["ci.yml/attest-motion", attest],
   ["archive-contract-index.yml/archive", index],
   ["archive-gateway-assets.yml/archive", oidc],
   ["gateway-release.yml/publish", publish],
   ["gateway-release.yml/archive", oidc],
   ["register-production-host.yml/archive", oidc],
   ["gateway-release.yml/register", oidc],
-  ["pr-preview-build.yml/build", attest],
   ["pr-preview-revoke.yml/revoke", oidc],
   ["revoke-preview-record.yml/revoke", oidc],
-  ["publish-design-test-artifacts.yml/publish", attest],
-  ["publish-design-test.yml/attest-build", attest],
-  ["publish-design-test.yml/publish", attest],
-  ["production-gateway.yml/publish", publish],
-  ["site-merge-gateway.yml/publish", publish],
-  ["publish-gateway-image.yml/production", publish],
-  ["publish-gateway-image.yml/production-studio", publish],
-  ["ogsd-gateway.yml/publish", publish],
+  ["publish-design-test-artifacts.yml/publish", oidc],
+  ["publish-design-test.yml/publish", oidc],
+  ["production-gateway.yml/publish", packages],
+  ["site-merge-gateway.yml/publish", packages],
+  ["publish-gateway-image.yml/production", packages],
+  ["publish-gateway-image.yml/production-studio", packages],
+  ["ogsd-gateway.yml/publish", packages],
   ["ogsd-gateway.yml/archive", oidc],
   ["publish-gateway-image.yml/ogsd", publish],
   ["publish-gateway-image.yml/release", publish],
@@ -41,18 +36,15 @@ const writes = new Map<string, string[]>([
 const reads = new Map<string, string[]>([
   ["publish-gateway-image.yml/review-studio", ["pull-requests"]],
   ["site-merge-gateway.yml/build", ["pull-requests"]],
-  ["register-production-host.yml/verify", ["actions", "pull-requests", "attestations", "packages"]],
+  ["register-production-host.yml/verify", ["actions", "pull-requests", "packages"]],
   ["site-merge-gateway.yml/publish", ["pull-requests"]],
-  ["site-merge-gateway.yml/register", ["pull-requests", "packages", "attestations"]],
+  ["site-merge-gateway.yml/register", ["pull-requests", "packages"]],
   ["ci.yml/harness-history", ["actions"]],
   ["contract-candidate.yml/candidate", ["actions", "checks", "pull-requests"]],
   ["pr-preview-build.yml/build", ["actions", "pull-requests"]],
   ["pr-preview-revoke.yml/revoke", ["pull-requests"]],
   ["revoke-preview-record.yml/revoke", ["pull-requests"]],
-  ["publish-gateway-image.yml/register-bootstrap", ["attestations"]],
-  ["publish-gateway-image.yml/register-studio", ["attestations"]],
-  ["gateway-release.yml/register", ["attestations"]],
-  ["gateway-release.yml/register-fixed-test", ["attestations"]],
+  ["publish-gateway-image.yml/register-bootstrap", ["actions"]],
 ]);
 const environments = new Map<string, string | { name: "orbit-test"; deployment: false }>([
   ["release.yml/publish", "npm"],
@@ -86,7 +78,6 @@ const calls = new Map([
 const harness =
   "nexu-io/od-harness/.github/workflows/gates.yml@b913d40184358a3c77c0995d5bcbcdeaaf6e89f1";
 const pins = new Set([
-  "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
   "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
   "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
@@ -246,11 +237,7 @@ function checkStep(step: Mapping, untrusted: boolean) {
   if (step.with) policyKeys(mapping(step.with));
   if (source === "actions/checkout" && mapping(step.with ?? {})["persist-credentials"] !== false)
     return "checkout credentials";
-  if (
-    untrusted &&
-    (source.startsWith("aws-actions/") || source === "actions/attest-build-provenance")
-  )
-    return "privileged action";
+  if (untrusted && source.startsWith("aws-actions/")) return "privileged action";
 }
 
 function privilegedInputs(id: string, job: Mapping) {
@@ -270,11 +257,10 @@ function privilegedInputs(id: string, job: Mapping) {
 
 function checkJob(id: string, job: Mapping, events: string[], workflows: Map<string, Mapping>) {
   policyKeys(job);
-  const pr = events.some((name) => ["pull_request", "merge_group"].includes(name));
+  const untrusted = events.some((name) => ["pull_request", "merge_group"].includes(name));
   const guard = workflowGuards.get(id);
   if (guard && (typeof job.if !== "string" || job.if.replace(/\s+/g, " ") !== guard))
     return "unreviewed job condition";
-  const untrusted = pr && id !== "ci.yml/attest-motion";
   const grants = Object.hasOwn(job, "permissions") ? job.permissions : {};
   if (!permissions(grants, id)) return "unexpected job permission";
   if (typeof job.secrets === "string") return "inherited secrets";

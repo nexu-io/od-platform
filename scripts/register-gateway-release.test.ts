@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { sha256, type SymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
-import { orbitRequestServer } from "./lib/orbit-request-fixture.ts";
+import { gatewayBuildMismatches, orbitRequestServer } from "./lib/orbit-request-fixture.ts";
 
 const run = promisify(execFile);
 
@@ -29,8 +29,13 @@ it("registers the same gateway digest with a distinct key per target", async () 
   const sha = "b".repeat(40);
   const script = join(import.meta.dirname, "register-gateway-release.sh");
   const env = {
-    PATH: `${join(import.meta.dirname, "fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
-    FIXTURE_SIGNER: "gateway-release",
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    GITHUB_REPOSITORY_ID: "1482228800",
+    GITHUB_WORKFLOW_REF:
+      "nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main",
+    VERIFIED_BUILD:
+      "gateway-release:workflow_dispatch:" + sha + ":nexu-io/od-platform:42.2:" + digest,
+    GITHUB_EVENT_NAME: "workflow_dispatch",
     ALL_PROXY: origin,
     NO_PROXY: "127.0.0.1",
     ORBIT_RELEASE_URL: `${origin}/releases`,
@@ -39,17 +44,13 @@ it("registers the same gateway digest with a distinct key per target", async () 
     GITHUB_REF: "refs/heads/main",
     GITHUB_SHA: sha,
     GITHUB_SERVER_URL: "https://github.com",
-    GITHUB_REPOSITORY: "example/gateway",
+    GITHUB_REPOSITORY: "nexu-io/od-platform",
     GITHUB_RUN_ID: "42",
     GITHUB_RUN_ATTEMPT: "2",
     GITHUB_STEP_SUMMARY: summary,
   };
 
-  for (const denial of [
-    { FIXTURE_ATTESTATION: "missing" },
-    { FIXTURE_SIGNER: "wrong-workflow" },
-    { FIXTURE_SOURCE: "c".repeat(40) },
-  ]) {
+  for (const denial of gatewayBuildMismatches(env)) {
     await expect(
       run("bash", [script], {
         env: { ...env, ORBIT_APP_ID: "test-app", ORBIT_BUILD_TOKEN: "fixture", ...denial },
@@ -90,8 +91,8 @@ it("registers the same gateway digest with a distinct key per target", async () 
     body: {
       sourceRef: "refs/heads/main",
       sourceSha: sha,
-      buildId: "example/gateway:42.2",
-      buildUrl: "https://github.com/example/gateway/actions/runs/42",
+      buildId: "nexu-io/od-platform:42.2",
+      buildUrl: "https://github.com/nexu-io/od-platform/actions/runs/42",
       artifact: { kind: "container", uri: `ghcr.io/nexu-io/od-platform-gateway@${digest}`, digest },
     },
   };
@@ -99,13 +100,13 @@ it("registers the same gateway digest with a distinct key per target", async () 
     {
       ...expected,
       authorization: "Bearer test-app-fixture",
-      key: "example/gateway:42.2",
+      key: "nexu-io/od-platform:42.2",
       body: { ...expected.body, appId: "test-app" },
     },
     {
       ...expected,
       authorization: "Bearer production-app-fixture",
-      key: "example/gateway:42.2:production-app",
+      key: "nexu-io/od-platform:42.2:production-app",
       body: { ...expected.body, appId: "production-app" },
     },
   ]);
@@ -166,29 +167,69 @@ it("registers the same gateway digest with a distinct key per target", async () 
     expect(result.stdout).toContain(`Symbol upload audit: shell@${digest}: ${expectedStatus}`);
   }
   expect(requests).toHaveLength(6);
-  const priorSha = "d".repeat(40);
-  await run("bash", [script], {
-    env: {
-      ...env,
-      ORBIT_APP_ID: "fixed-app",
-      ORBIT_BUILD_TOKEN: "fixed-app-fixture",
-      ORBIT_IDEMPOTENCY_SCOPE: "fixed-app",
-      ORBIT_RELEASE_SOURCE_SHA: priorSha,
-      ORBIT_RELEASE_BUILD_ID: "example/gateway:17.1",
-      ORBIT_RELEASE_BUILD_URL: "https://github.com/example/gateway/actions/runs/17",
-    },
-    timeout: 4_000,
-  });
+  const priorSha = "2274dbfe032efbcfb602c6eb1011eed13a6ee287";
+  const bootstrapDigest = "sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c";
+  const bootstrap = {
+    ...env,
+    ORBIT_APP_ID: "fixed-app",
+    ORBIT_BUILD_TOKEN: "fixed-app-fixture",
+    ORBIT_IDEMPOTENCY_SCOPE: "fixed-app",
+    ORBIT_RELEASE_SOURCE_SHA: priorSha,
+    ORBIT_RELEASE_BUILD_ID: "nexu-io/od-platform:48018245129.1",
+    ORBIT_RELEASE_BUILD_URL: "https://github.com/nexu-io/od-platform/actions/runs/48018245129",
+    DIGEST: bootstrapDigest,
+    ARCHIVED_DIGEST: bootstrapDigest,
+    PATH: dir.path + ":" + env.PATH,
+  };
+  writeFileSync(
+    join(dir.path, "gh"),
+    `#!/bin/bash
+[[ "$2" == repos/nexu-io/od-platform/actions/runs/48018245129/attempts/1 ]] || exit 1
+echo '{"id":48018245129,"run_attempt":1,"path":".github/workflows/publish-gateway-image.yml","event":"workflow_dispatch","status":"completed","conclusion":"success","head_sha":"${priorSha}","head_branch":"main","repository":{"full_name":"nexu-io/od-platform","id":1482228800},"head_repository":{"id":1482228800}}'
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(dir.path, "docker"),
+    `#!/bin/bash
+[[ "$*" == "buildx imagetools inspect ghcr.io/nexu-io/od-platform-gateway:run-48018245129-1 --raw" ]] || exit 1
+echo manifest
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(dir.path, "sha256sum"),
+    `#!/bin/bash
+read -r line && [[ "$line" == manifest ]] || exit 1
+echo "${bootstrapDigest.slice(7)}  -"
+`,
+    { mode: 0o755 },
+  );
+  for (const patch of [
+    { ORBIT_RELEASE_SOURCE_SHA: sha },
+    { ORBIT_RELEASE_BUILD_ID: env.GITHUB_REPOSITORY + ":17.1" },
+    { ARCHIVED_DIGEST: digest },
+    { ORBIT_RELEASE_BUILD_URL: "other" },
+  ])
+    await expect(
+      run("bash", [script, "bootstrap"], { env: { ...bootstrap, ...patch } }),
+    ).rejects.toThrow("Gateway provenance verification failed");
+  await run("bash", [script, "bootstrap"], { env: bootstrap, timeout: 4000 });
   expect(requests[6]).toEqual({
     ...expected,
     authorization: "Bearer fixed-app-fixture",
-    key: "example/gateway:17.1:fixed-app",
+    key: "nexu-io/od-platform:48018245129.1:fixed-app",
     body: {
       ...expected.body,
       appId: "fixed-app",
       sourceSha: priorSha,
-      buildId: "example/gateway:17.1",
-      buildUrl: "https://github.com/example/gateway/actions/runs/17",
+      buildId: bootstrap.ORBIT_RELEASE_BUILD_ID,
+      buildUrl: bootstrap.ORBIT_RELEASE_BUILD_URL,
+      artifact: {
+        kind: "container",
+        digest: bootstrapDigest,
+        uri: "ghcr.io/nexu-io/od-platform-gateway@" + bootstrapDigest,
+      },
     },
   });
   const studio = {
@@ -204,14 +245,18 @@ it("registers the same gateway digest with a distinct key per target", async () 
   );
   for (const attempt of ["2", "3"]) {
     await run("bash", [script, "studio"], {
-      env: { ...studio, FIXTURE_SIGNER: "production-gateway", GITHUB_RUN_ATTEMPT: attempt },
+      env: {
+        ...studio,
+        VERIFIED_BUILD: env.VERIFIED_BUILD.replace("gateway-release", "production-gateway"),
+        GITHUB_RUN_ATTEMPT: attempt,
+      },
       timeout: 4000,
     });
   }
   const release = {
     ...expected,
     authorization: "Bearer studio-fixture",
-    key: "example/gateway:42.2:studio-app",
+    key: "nexu-io/od-platform:42.2:studio-app",
     body: { ...expected.body, appId: "studio-app" },
   };
   expect(requests.slice(7)).toEqual([release, release]);

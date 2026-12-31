@@ -1,4 +1,4 @@
-name: Build signed fixed Test App
+name: Build fixed Test App
 
 on:
   workflow_dispatch:
@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      distribution: ${{ steps.distribution.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +52,7 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: inputs.app == 'motion'
-      - name: Build the hosted ESM distribution without signing permissions
+      - name: Build the hosted ESM distribution without write permissions
         working-directory: product
         run: |
           [[ "$(git rev-parse HEAD)" == "$SOURCE" ]]
@@ -66,6 +68,12 @@ jobs:
             node "packages/$APP/build/install-hosted.mjs"
             npm run "build:$APP:hosted"
           fi
+      - id: distribution
+        run: |
+          set -eo pipefail
+          cd "product/packages/$APP/out/hosted/dist"
+          digest=$(find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-dist
@@ -74,15 +82,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  attest:
+  verify:
     if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,22 +107,26 @@ jobs:
           name: app-dist
           path: ${{ runner.temp }}/app-dist
       - name: Bind the product source and inventory without executing the distribution
+        env:
+          EXPECTED: ${{ needs.build.outputs.distribution }}
         run: |
+          set -eo pipefail
+          actual=$(cd "$RUNNER_TEMP/app-dist" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$EXPECTED"
           node scripts/releases/motion-release.ts pack --app "$APP" --source "$SOURCE" \
             --environment test --build "$RUNNER_TEMP/app-dist" --artifact "$RUNNER_TEMP/app-release"
           if [[ "$APP" == motion ]]; then
             node scripts/check-motion-startup.ts "$RUNNER_TEMP/app-release"
           fi
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          create-storage-record: false
-          subject-path: ${{ runner.temp }}/app-release/release.json
-      - name: Verify the signed descriptor
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Record descriptor digests for release verification
+        id: records
         run: |
-          source scripts/lib/verify-attestation.sh
-          verify_attestation "$RUNNER_TEMP/app-release/release.json" build-test-app "$GITHUB_SHA"
+          bash scripts/lib/record-descriptors.sh build-test-app workflow_dispatch "$RUNNER_TEMP/app-release/release.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: ${{ steps.records.outputs.descriptor1 }}
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-release

@@ -7,11 +7,12 @@ import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-del
 import { STAGING_ENV } from "../../registry/staging-release.ts";
 import type { MotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
 import { gameFixtures } from "../releases/game-test-graphs.ts";
+import { releaseBuild } from "./env.ts";
 import { fileSha256 } from "./gateway-inventory.ts";
 
 const execute = promisify(execFile);
 
-function trustedSigner(
+function trustedWorkflow(
   app: string,
   environment: string | undefined,
   descriptor: string,
@@ -36,7 +37,7 @@ function trustedSigner(
   if (environment === "test" && Object.hasOwn(testApps, app)) return "build-test-app";
 }
 
-export async function verifyReleaseAttestation(
+export async function verifyReleaseBuild(
   directory: string,
   app: string,
   environment: string | undefined,
@@ -45,28 +46,26 @@ export async function verifyReleaseAttestation(
   motionPartition?: string,
 ) {
   const descriptor = join(directory, "release.json");
-  const signer = trustedSigner(app, environment, descriptor, release, motionPartition);
+  const workflow = trustedWorkflow(app, environment, descriptor, release, motionPartition);
   const source =
     environment === STAGING_ENV && app === GAME_PRODUCT ? release.source : platformSource;
-  if (!signer) throw new Error("No trusted build workflow for this App release");
-  // The descriptor binds the product source and all file hashes; the certificate identifies the platform builder.
+  if (!workflow) throw new Error("No trusted build workflow for this App release");
+  const build = releaseBuild(release.version);
+  if (!build || (source !== undefined && build.sha !== source))
+    throw new Error(
+      "App release provenance verification failed: expected OD_RELEASE_BUILDS for " +
+        release.version,
+    );
   try {
     await execute(
-      "gh",
+      "bash",
       [
-        "attestation",
-        "verify",
-        descriptor,
-        "--repo",
-        "nexu-io/od-platform",
-        "--cert-identity",
-        `https://github.com/nexu-io/od-platform/.github/workflows/${signer}.yml@refs/heads/main`,
-        "--source-ref",
-        "refs/heads/main",
-        ...(source ? ["--source-digest", source] : []),
-        "--deny-self-hosted-runners",
-        "--predicate-type",
-        "https://slsa.dev/provenance/v1",
+        join(import.meta.dirname, "verify-descriptor.sh"),
+        workflow,
+        build.sha,
+        build.run,
+        build.attempt,
+        fileSha256(descriptor),
       ],
       { timeout: 120_000 },
     );

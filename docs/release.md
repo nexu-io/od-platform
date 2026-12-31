@@ -155,7 +155,7 @@ supersedes an older Studio push before publication. A manual
 [`studio_source` dispatch](production-app-delivery.md#build-the-dedicated-production-studio-gateway)
 still requires the exact current main SHA with all switches off and fails if stale.
 
-After provenance verification and a credential-free smoke test, both paths
+After registry digest verification and a credential-free smoke test, both paths
 for Studio register only a release when `ORBIT_OD_STUDIO_APP_ID` is set at
 repository or `orbit-test` environment scope. The registration step requires
 the `orbit-test` secret `ORBIT_OD_STUDIO_BUILD_TOKEN`. Retry a failed registration
@@ -210,7 +210,7 @@ Only a fresh successful archive output of the exact pinned image permits
 registration; its original source and build identities are retained.
 [Gateway image workflow](../.github/workflows/publish-gateway-image.yml)
 
-### Registering a signed production host
+### Registering a verified production host
 
 Orbit cannot condition release creation on target settings. **Confirm and record
 a configuration freeze for both applications before dispatch.** Pause concurrent
@@ -222,7 +222,7 @@ before lifting the freeze. Stop if any check or the freeze cannot be confirmed.
 Run [Register production gateway host](../.github/workflows/register-production-host.yml)
 on `main` for one destination. Supply the reviewed main SHA, original production
 build run ID and attempt, and the pulled digest. Test and Prod share one gateway
-release. Both modes require signature verification, isolated smoke and Test
+release. Both modes require build run and digest verification, isolated smoke and Test
 archival of the same digest. Test verification and production approval remain
 separate steps.
 

@@ -3,7 +3,8 @@ import { once } from "node:events";
 import { promisify } from "node:util";
 import { orbitRequestServer } from "../lib/orbit-request-fixture.ts";
 import { tempDirectory } from "../lib/temp-directory.ts";
-import { readFileSync } from "node:fs";
+import { hash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -164,7 +165,7 @@ it("loads and saves the tagged image without a Docker file exporter", () => {
   expect(build).toContain('sha256sum "$RUNNER_TEMP/runtime.tar"');
 });
 
-it("isolates the branch build from both signing and Orbit credentials", () => {
+it("isolates the branch build from publishing and Orbit credentials", () => {
   const text = readFileSync(".github/workflows/" + name, "utf8");
   const { on, jobs } = parse(text);
   expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
@@ -181,9 +182,9 @@ it("isolates the branch build from both signing and Orbit credentials", () => {
   expect(jobs.register.needs).toBe("publish");
   expect(JSON.stringify(jobs.build)).not.toMatch(/secrets\.|ORBIT_/);
   expect(JSON.stringify(jobs.publish)).not.toMatch(/secrets\.|docker run|docker build/);
-  expect(text.match(/actions\/attest-build-provenance@/g)).toHaveLength(2);
-  expect(text).toContain("subject-digest: ${{ steps.push.outputs.digest }}");
-  expect(text).toContain("subject-path: ${{ runner.temp }}/test-only.json");
+  expect(jobs.publish.outputs.receipt).toBe("${{ steps.push.outputs.receipt }}");
+  expect(text).toContain('sha256sum "$RUNNER_TEMP/test-only.json"');
+  expect(jobs.register.steps.at(-1).env.BUILD_RECEIPT).toBe("${{ needs.publish.outputs.receipt }}");
   expect(text).toContain("bash scripts/register-site-merge-gateway.sh");
   expect(text).not.toMatch(/publish-fixed|aws-actions|kubectl|deployments/);
   const check = (value: string) => checkWorkflows(new Map([[name, value]]));
@@ -197,7 +198,7 @@ it("isolates the branch build from both signing and Orbit credentials", () => {
     expect(check(mutation)).not.toEqual([]);
 });
 
-it("registers both signed subjects only for the dedicated Test app", async () => {
+it("registers the verified image and receipt only for the dedicated Test app", async () => {
   using dir = tempDirectory("site-merge-registration-");
   const requests: unknown[] = [];
   await using server = orbitRequestServer(requests, () => ({
@@ -208,11 +209,35 @@ it("registers both signed subjects only for the dedicated Test app", async () =>
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing loopback listener");
   const appId = "app_c9df48f012a94294ae96abc09badf1c5";
-  const digest = "sha256:" + "a".repeat(64);
+  const digest = "sha256:" + hash("sha256", "manifest");
   const sourceRef = "refs/heads/feat/site-merge-shell";
   const main = "b".repeat(40);
+  const tag = "test-only-feat-site-merge-shell-" + source;
+  const receipt = {
+    appId,
+    digest,
+    host: "opengame-gw-sm.open-design.powerformer.net",
+    scope: "test-only",
+    sourceRef,
+    sourceSha: source,
+    tag,
+  };
+  writeFileSync(
+    join(dir.path, "docker"),
+    `#!/bin/bash
+[[ "$*" == "buildx imagetools inspect ghcr.io/nexu-io/od-platform-gateway:${tag} --raw" ]] || exit 1
+printf %s "$MANIFEST"
+exit "$RESULT"
+`,
+    { mode: 0o755 },
+  );
   const env = {
-    PATH: path,
+    PATH: dir.path + ":" + path,
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REPOSITORY_ID: "1482228800",
+    MANIFEST: "manifest",
+    RESULT: "0",
+    BUILD_RECEIPT: main + ":42.2:" + hash("sha256", JSON.stringify(receipt) + "\n"),
     RUNNER_TEMP: dir.path,
     GITHUB_REF: mainRef,
     GITHUB_WORKFLOW_REF: workflowRef,
@@ -228,8 +253,6 @@ it("registers both signed subjects only for the dedicated Test app", async () =>
     ORBIT_RELEASE_SOURCE_REF: sourceRef,
     ORBIT_RELEASE_SOURCE_SHA: source,
     DIGEST: digest,
-    FIXTURE_SIGNER: "site-merge-gateway",
-    FIXTURE_SOURCE: main,
   };
   const run = (patch: Record<string, string>) =>
     promisify(execFile)("bash", ["scripts/register-site-merge-gateway.sh"], {
@@ -242,10 +265,12 @@ it("registers both signed subjects only for the dedicated Test app", async () =>
     { ORBIT_RELEASE_SOURCE_REF: "refs/heads/main" },
     { GITHUB_REF: sourceRef },
     { GITHUB_WORKFLOW_REF: workflowRef.replace(mainRef, "refs/heads/Main") },
-    { FIXTURE_RECEIPT: "invalid" },
-    { FIXTURE_IMAGE: "invalid" },
-    { FIXTURE_SOURCE: source },
-    { FIXTURE_SIGNER: "production-gateway" },
+    { BUILD_RECEIPT: "invalid" },
+    { MANIFEST: "invalid" },
+    { RESULT: "1" },
+    { GITHUB_SHA: source },
+    { GITHUB_RUN_ID: "43" },
+    { GITHUB_WORKFLOW_REF: "production-gateway" },
   ])
     await expect(run(denial)).rejects.toThrow(/receipt|main|provenance/);
   expect(requests).toHaveLength(0);
@@ -266,7 +291,7 @@ it("registers both signed subjects only for the dedicated Test app", async () =>
       },
     },
   ]);
-  expect(JSON.parse(readFileSync(join(dir.path, "verified.json"), "utf8"))).toEqual({
+  expect(JSON.parse(readFileSync(join(dir.path, "test-only.json"), "utf8"))).toEqual({
     scope: "test-only",
     sourceRef,
     sourceSha: source,

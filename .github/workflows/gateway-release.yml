@@ -41,7 +41,6 @@ jobs:
     permissions:
       contents: read
       packages: write # Push the gateway image to GHCR.
-      attestations: write
       id-token: write # Write private symbols in the test account.
     defaults:
       run:
@@ -50,6 +49,7 @@ jobs:
       IMAGE: ghcr.io/nexu-io/od-platform-gateway
     outputs:
       digest: ${{ steps.build.outputs.digest }}
+      verified: ${{ steps.build.outputs.verified }}
       motion: ${{ steps.build.outputs.motion }}
       symbol_manifest_hash: ${{ steps.symbols.outputs.manifest_hash }}
       symbol_attempt: ${{ steps.build.outputs.symbol_attempt }}
@@ -157,25 +157,11 @@ jobs:
           jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion" \
             '.sources.platform == $platform and (.sources.motion // "none") == $motion' "$symbols/manifest.json" >/dev/null
           node scripts/bind-symbols.ts "$symbols" "$RUNNER_TEMP/gateway-shell" "$digest"
-          printf '### Gateway image\n\n    %s@%s\n\nTag: `sha-%s%s`. Motion revision: `%s`.\n' "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
+          printf "### Gateway image\n\n    %s@%s\n\nTag: \`sha-%s%s\`. Motion revision: \`%s\`.\n" "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
           printf 'digest=%s\nmotion=%s\nsymbol_attempt=%s\n' "$digest" "$motion" "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
-      - name: Attest the pushed gateway digest
-        if: steps.freshness.outputs.current == 'true'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          create-storage-record: false
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
-      - name: Verify main gateway provenance
-        if: steps.freshness.outputs.current == 'true' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          source scripts/lib/verify-attestation.sh
-          verify_attestation "oci://$IMAGE@$DIGEST" gateway-release "$GITHUB_SHA"
+          source scripts/lib/verify-build.sh
+          record_gateway_build gateway-release "$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT$suffix" "$digest"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.freshness.outputs.current == 'true' && github.ref == 'refs/heads/main'
@@ -287,7 +273,6 @@ jobs:
     environment: orbit-test
     permissions:
       contents: read
-      attestations: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -330,6 +315,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_GRA_BUILD_TOKEN }}
           DIGEST: ${{ needs.publish.outputs.digest }}
+          VERIFIED_BUILD: ${{ needs.publish.outputs.verified }}
         run: bash scripts/register-gateway-release.sh
 
   register-fixed-test:
@@ -349,7 +335,6 @@ jobs:
       deployment: false
     permissions:
       contents: read
-      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -362,6 +347,7 @@ jobs:
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
           ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
           DIGEST: ${{ needs.publish.outputs.digest }}
+          VERIFIED_BUILD: ${{ needs.publish.outputs.verified }}
         run: bash scripts/register-gateway-release.sh
       - name: Recheck main before fixed Test publication
         id: freshness
@@ -378,6 +364,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
           DIGEST: ${{ needs.publish.outputs.digest }}
+          VERIFIED_BUILD: ${{ needs.publish.outputs.verified }}
           ARCHIVED_DIGEST: ${{ needs.archive.outputs.archived_digest }}
         run: bash scripts/publish-fixed-test-release.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

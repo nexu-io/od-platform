@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      record: ${{ steps.pack.outputs.record }}
     env:
       OD_SOURCE: ${{ inputs.source }}
       OD_FALLBACK: a98a857d6683127168322c6d1022dd77cdfac935
@@ -83,6 +85,7 @@ jobs:
           trap 'docker rm -f "$container" >/dev/null' EXIT
           docker exec -i "$container" node --input-type=module-typescript < design-source/deploy/shell-test-smoke.ts
       - name: Pack immutable mount graphs
+        id: pack
         run: |
           corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
@@ -95,6 +98,7 @@ jobs:
           jq -n --arg source "$OD_SOURCE" --arg platform "$GITHUB_SHA" --arg fallback "$OD_FALLBACK" \
             --arg run "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" --arg checksums "$(sha256sum "$root/checksums.txt" | cut -d' ' -f1)" \
             '{$source,$platform,$fallback,$run,$checksums}' > "$root/build.json"
+          echo "record=$(sha256sum "$root/build.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: design-test-build
@@ -102,39 +106,51 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
-  attest-build:
+  verify-build:
     if: github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: design-test-build
           path: ${{ runner.temp }}/design-artifacts
-      - name: Attest the immutable Test build outputs
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Verify the build record and all three files
+        env:
+          EXPECTED: ${{ needs.build.outputs.record }}
+          OD_SOURCE: ${{ inputs.source }}
+          OD_FALLBACK: a98a857d6683127168322c6d1022dd77cdfac935
+        run: bash scripts/lib/verify-design-build.sh
+      - name: Record descriptor digests for release verification
+        id: records
+        run: |
+          bash scripts/lib/record-descriptors.sh publish-design-test workflow_dispatch "$RUNNER_TEMP/design-artifacts/candidate/release.json" "$RUNNER_TEMP/design-artifacts/fallback/release.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          create-storage-record: false
-          subject-path: |
-            ${{ runner.temp }}/design-artifacts/image.tar
-            ${{ runner.temp }}/design-artifacts/build.json
-            ${{ runner.temp }}/design-artifacts/candidate/release.json
-            ${{ runner.temp }}/design-artifacts/fallback/release.json
+          archive: false
+          path: ${{ steps.records.outputs.descriptor1 }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: ${{ steps.records.outputs.descriptor2 }}
+          if-no-files-found: error
 
   publish:
     if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
-    needs: [build, attest-build]
+    needs: [build, verify-build]
     permissions:
       contents: read
       id-token: write
-      attestations: write
     uses: ./.github/workflows/publish-design-test-artifacts.yml
     with:
       source: ${{ inputs.source }}
+      record: ${{ needs.build.outputs.record }}
     secrets:
       OD_DESIGN_TEST_ORBIT_BUILD_TOKEN: ${{ secrets.OD_DESIGN_TEST_ORBIT_BUILD_TOKEN }}

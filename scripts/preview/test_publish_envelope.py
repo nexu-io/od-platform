@@ -51,25 +51,17 @@ class PublisherTests(unittest.TestCase):
             "pulls/42": dict(number=42,state="open",merged=False,changed_files=1,head=dict(sha=sha,repo={"full_name":repo}),
                              base=dict(sha=source,ref="main",repo={"full_name":repo})),
             f"compare/{source}...{sha}": dict(files=[dict(filename="fixtures/pr-preview/index.html")]),
-            "actions/runs/17": dict(id=17,workflow_id=7,head_sha=source,head_repository={"full_name":repo},head_branch="main",
+            "actions/runs/17": dict(id=17,workflow_id=7,head_sha=source,head_repository={"full_name":repo,"id":1482228800},head_branch="main",
+                                   repository={"full_name":repo,"id":1482228800},path=".github/workflows/pr-preview-build.yml",
                                    event="workflow_dispatch",status="completed",conclusion="success"),
             "actions/workflows/pr-preview-build.yml": dict(id=7,path=".github/workflows/pr-preview-build.yml",state="active"),
             "actions/artifacts/18": dict(id=18,name="od-frontend-preview",expired=False,size_in_bytes=len(archive.getvalue()),
-                digest="sha256:"+p.digest(archive.getvalue()),workflow_run=dict(id=17,head_sha=source)),
+                digest="sha256:"+p.digest(archive.getvalue()),workflow_run=dict(id=17,head_sha=source,head_branch="main",repository_id=1482228800,head_repository_id=1482228800)),
         }
-        attestation = {"accepted": True}
         original_call = p.call
         def call(*args, data=None):
             if args[0]=="node":
                 return original_call(*args,data=data)
-            if args[:3] == ("gh", "attestation", "verify"):
-                self.assertEqual(Path(args[3]).read_bytes(), archive.getvalue())
-                self.assertEqual(args[4:], ("--hostname", "github.com", "--repo", repo, "--cert-identity",
-                    f"https://github.com/{repo}/.github/workflows/pr-preview-build.yml@refs/heads/main", "--source-ref", "refs/heads/main",
-                    "--source-digest", source, "--deny-self-hosted-runners", "--predicate-type",
-                    "https://slsa.dev/provenance/v1"))
-                p.require(attestation["accepted"], "Attestation verification failed")
-                return b""
             if args[0]=="gh":
                 path=args[-1].removeprefix(f"repos/{repo}/")
                 return archive.getvalue() if path.endswith("/zip") else json.dumps(github[path]).encode()
@@ -85,11 +77,16 @@ class PublisherTests(unittest.TestCase):
             with patch.object(sys,"argv",args),patch.object(p,"call",side_effect=call):
                 with self.assertRaises(ValueError): p.registered(43,sha)
                 with self.assertRaises(ValueError): p.registered(42,"0"*40)
-                attestation["accepted"] = False
-                with self.assertRaisesRegex(ValueError, "Attestation verification failed"):
-                    p.main()
-                self.assertFalse((root/"envelope").exists())
-                attestation["accepted"] = True
+                for target, changes in [
+                    ("actions/runs/17", [dict(id=19), dict(head_sha=sha), dict(head_branch="other"),
+                        dict(path="other"), dict(event="push"), dict(conclusion="failure"), dict(repository={"id":1})]),
+                    ("actions/artifacts/18", [dict(digest="sha256:"+"0"*64), dict(expired=True),
+                        dict(workflow_run=dict(github["actions/artifacts/18"]["workflow_run"], id=19))]),
+                ]:
+                    for change in changes:
+                        with self.subTest(target=target, change=change), patch.dict(github[target], change):
+                            with self.assertRaises(ValueError): p.main()
+                            self.assertFalse((root/"envelope").exists())
                 p.main()
                 self.assertEqual((root/"envelope").stat().st_mode & 0o777,0o600)
                 with self.assertRaises(FileExistsError): p.main()

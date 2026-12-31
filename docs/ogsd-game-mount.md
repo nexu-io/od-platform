@@ -50,14 +50,14 @@ Check enforced CSP separately. Leave `OD_GAME_SIGNING_*` and `OD_GAME_MODEL_PREV
 
 1. After image publication approval, manually dispatch [Publish gateway image](../.github/workflows/publish-gateway-image.yml) on the reviewed main tip.
    Set only `compose_motion=true` and `ogsd_game_host=true`. Asset archival must be required. Leave registration, bootstrap and fixed Test host inputs off.
-   The [OGSD workflow](../.github/workflows/ogsd-gateway.yml) composes the pinned Motion package, verifies the shared files, publishes a distinct OGSD tag, attests its digest and archives the immutable gateway assets.
+   The [OGSD workflow](../.github/workflows/ogsd-gateway.yml) composes the pinned Motion package, verifies the shared files, publishes a distinct OGSD tag, checks its registry digest and archives the immutable gateway assets.
    It does not register or deploy anything. Normal main images still omit the host descriptor.
    Retain the complete plain-text receipt from each successful run for `finish-hosts --image-receipt`, including the rollback image.
    Verify the digest, platform and Motion commits, descriptor SHA-256 and fingerprint.
-   Verify provenance against `ogsd-gateway.yml` and use the same digest on both replicas.
+   Verify the build run and digest against `ogsd-gateway.yml` and use the same digest on both replicas.
 2. Pair the Game backend, original navigation changes and hashed locale files with the reviewed hosted build.
    Follow the [Test release process](test-app-release.md) for two approved compatible graphs, retaining source and builder SHAs, host fingerprints and rollback digests.
-   Only the registered branch tip is eligible for signing.
+   Only the registered branch tip is eligible for a build.
    Extract the entire `/app/shell` from each serving replica. Require both `.od-motion-host.json` hashes to match the build receipt.
    Supply a separate `--host` for each extracted directory to check shared file bytes, platform capabilities and dependency ranges for both graphs.
 3. After the freeze and explicit Test approvals, use `--app game --environment test --game-test-partition game-mount-ogsd-bd3dd431 --registry <rendered-products.json>`

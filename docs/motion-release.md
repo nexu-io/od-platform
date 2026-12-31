@@ -30,6 +30,7 @@ package. The pinned artifact's Explore startup budget is 100 static JavaScript m
 and 640,843 gzip bytes. The byte ceiling comes from the independent build before the
 Explore optimization. CI also checks the Explore and Editor startup graphs stay separate.
 Each environment's release operator installs and activates a validated artifact.
+Set [`OD_RELEASE_BUILDS`](artifact-provenance.md#app-descriptors) from the approved main build.
 
 ```sh
 version=$(node scripts/releases/motion-release.ts install --store "$OD_MOTION_STORE" \

@@ -2,7 +2,10 @@
 // queue runs CI, only a pull request's own runs cancel each other, every action is pinned to a
 // commit, and Dependabot keeps those pins current. Read as text: the files are small and the
 // rules are about single lines.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { hash } from "node:crypto";
+import { tempDirectory } from "./temp-directory.ts";
+import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -28,6 +31,55 @@ describe("ci.yml", () => {
     expect(ci).toContain("bash scripts/check-ci-base.sh");
     expect(concurrency).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
   });
+});
+
+it("records only the matching Motion descriptor on a main CI push", () => {
+  using dir = tempDirectory("motion-build-");
+  const job = parse(ci).jobs["verify-motion"];
+  expect(job.needs).toBe("compose-motion");
+  expect(job.permissions).toEqual({ contents: "read" });
+  const step = job.steps.find((item: { id?: string }) => item.id === "records");
+  expect(step.env.EXPECTED).toBe("${{ needs.compose-motion.outputs.descriptor }}");
+  expect(job.steps.at(-1).with).toMatchObject({
+    archive: false,
+    path: "${{ steps.records.outputs.descriptor1 }}",
+  });
+  const root = join(dir.path, "motion-independent-release/motion-release");
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "release.json"), "descriptor");
+  const digest = hash("sha256", "descriptor");
+  const output = join(dir.path, "output");
+  const run = (patch = {}) =>
+    spawnSync("bash", ["-ec", step.run], {
+      env: {
+        EXPECTED: digest,
+        RUNNER_TEMP: dir.path,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "nexu-io/od-platform",
+        GITHUB_REPOSITORY_ID: "1482228800",
+        GITHUB_WORKFLOW_REF: "nexu-io/od-platform/.github/workflows/ci.yml@refs/heads/main",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_EVENT_NAME: "push",
+        GITHUB_RUN_ID: "42",
+        GITHUB_RUN_ATTEMPT: "2",
+        GITHUB_SHA: "a".repeat(40),
+        ...patch,
+      },
+    });
+  for (const patch of [
+    { EXPECTED: "" },
+    { EXPECTED: "c".repeat(64) },
+    { GITHUB_REF: "refs/heads/Main" },
+    { GITHUB_WORKFLOW_REF: "other" },
+    { GITHUB_EVENT_NAME: "workflow_dispatch" },
+    { GITHUB_RUN_ID: "" },
+  ])
+    expect(run(patch).status).not.toBe(0);
+  expect(existsSync(output)).toBe(false);
+  expect(run().status).toBe(0);
+  const record = join(dir.path, "release-42-2-" + digest + ".json");
+  expect(readFileSync(output, "utf8")).toBe("descriptor1=" + record + "\n");
+  expect(readFileSync(record, "utf8")).toBe("descriptor");
 });
 
 describe.each(["release.yml", "release-dev-runtime.yml"])("%s", (workflow) => {
@@ -95,7 +147,7 @@ it("keeps fixed Test environment protections without creating deployments for re
   const workflow = parse(readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8"));
   const fixed = workflow.jobs["register-fixed-test"];
   expect(fixed.environment).toEqual({ name: "orbit-test", deployment: false });
-  expect(fixed.permissions).toEqual({ contents: "read", attestations: "read" });
+  expect(fixed.permissions).toEqual({ contents: "read" });
   expect(workflow.jobs.register.environment).toBe("orbit-test");
 });
 
@@ -291,18 +343,24 @@ it("restricts remote host builds to manual fixed Test registration", () => {
 it("pins the isolated Design publishing job to the manual caller and protected environment", () => {
   const caller = readFileSync(join(WORKFLOWS, "publish-design-test.yml"), "utf8");
   const publisher = readFileSync(join(WORKFLOWS, "publish-design-test-artifacts.yml"), "utf8");
-  const [, build, attest, publish] = caller.split(/^ {2}(?:build|attest-build|publish):$/m);
+  const [, build, verify, publish] = caller.split(/^ {2}(?:build|verify-build|publish):$/m);
   expect(caller).toMatch(/^on:\n {2}workflow_dispatch:/m);
   expect(caller).not.toMatch(/^ {2}(?:push|pull_request):/m);
   expect(build).not.toContain("id-token: write");
   expect(build).not.toContain("secrets.");
   expect(publish).toContain("inputs.publish && github.ref == 'refs/heads/main'");
-  expect(attest).toContain("needs: build");
-  expect(attest).toContain("id-token: write");
-  expect(attest).toContain("attestations: write");
-  expect(attest).not.toContain("secrets.");
-  expect(attest).not.toContain("aws-actions/configure-aws-credentials");
-  expect(publish).toContain("needs: [build, attest-build]");
+  expect(verify).toContain("needs: build");
+  expect(verify).not.toContain(": write");
+  expect(verify).toContain("EXPECTED: ${{ needs.build.outputs.record }}");
+  expect(verify).toContain("bash scripts/lib/verify-design-build.sh");
+  expect(publish).toContain("record: ${{ needs.build.outputs.record }}");
+  expect(publisher).toMatch(
+    /verify-design-build.sh[^]*docker load[^]*aws-actions\/configure-aws-credentials/,
+  );
+  expect(publisher).toContain('test "$digest" = "$pushed"');
+  expect(verify).not.toContain("secrets.");
+  expect(verify).not.toContain("aws-actions/configure-aws-credentials");
+  expect(publish).toContain("needs: [build, verify-build]");
   expect(publish).toContain("uses: ./.github/workflows/publish-design-test-artifacts.yml");
   expect(publish).not.toContain("secrets: inherit");
   expect(publish).toContain(
@@ -338,7 +396,7 @@ it("binds each job with a write grant to the platform repository before it start
   expect(missing).toEqual([]);
 });
 
-it("signs only freshly rebuilt Game fixtures on a manual platform main dispatch", () => {
+it("records digests only for freshly rebuilt Game fixtures on a manual platform main dispatch", () => {
   const workflow = readFileSync(join(WORKFLOWS, "build-game-test.yml"), "utf8");
   expect(workflow).toContain("on:\n  workflow_dispatch:\n\npermissions: {}");
   expect(workflow).toContain("github.repository == 'nexu-io/od-platform'");
@@ -350,17 +408,19 @@ it("signs only freshly rebuilt Game fixtures on a manual platform main dispatch"
     /secrets\.|aws-actions|download-artifact|set-pointer|game-test-archive/,
   );
   expect(workflow).toMatch(
-    /node scripts\/releases\/game-test-graphs\.ts[^]*actions\/attest-build-provenance@[^]*verify_attestation[^]*actions\/upload-artifact@/,
+    /node scripts\/releases\/game-test-graphs\.ts[^]*record-descriptors\.sh build-game-test workflow_dispatch[^]*actions\/upload-artifact@/,
   );
   for (const label of ["N-1", "N"]) expect(workflow).toContain(`/game-test/${label}/release.json`);
-  expect(workflow).toContain('build-game-test "$GITHUB_SHA"');
+  expect(workflow.match(/archive: false/g)).toHaveLength(2);
 });
 
-it("isolates the registered product build from Test App signing and deployment", () => {
+it("isolates the registered product build from Test App verification and deployment", () => {
   const workflow = readFileSync(join(WORKFLOWS, "build-test-app.yml"), "utf8");
-  const [build, attest] = workflow.split("\n  attest:\n");
+  const [build, verify] = workflow.split("\n  verify:\n");
   expect(workflow).not.toMatch(/secrets\.|aws-actions|set-pointer| archive | activate /);
   expect(build).not.toMatch(/: write|actions\/attest-/);
+  expect(verify).toContain("EXPECTED: ${{ needs.build.outputs.distribution }}");
+  expect(verify).toContain('test "$actual" = "$EXPECTED"');
   expect(build).toContain("'.[$app].branch' registry/test-app-builds.json");
   expect(build).toContain(
     'git ls-remote --exit-code "https://github.com/$repo.git" "refs/heads/$branch"',
@@ -376,15 +436,15 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(build).toMatch(
     /if \[\[ "\$APP" == motion \]\]; then[^]*npm ci[^]*npm run build:motion[^]*npm run test:motion[^]*pnpm install --frozen-lockfile[^]*compose:motion --motion-dir product --mode distribution --source "\$SOURCE"[^]*--artifact product\/packages\/motion\/out\/hosted\/dist/,
   );
-  expect(attest).toMatch(
-    /--environment test[^]*check-motion-startup\.ts[^]*actions\/attest-build-provenance@/,
+  expect(verify).toMatch(
+    /--environment test[^]*check-motion-startup\.ts[^]*record-descriptors\.sh/,
   );
-  expect(attest).toContain("needs: build");
-  expect(attest).toContain("github.event_name == 'workflow_dispatch'");
-  expect(attest).toContain("build-test-app.yml@refs/heads/main");
-  expect(attest).not.toMatch(/npm run|working-directory: product|repository: \$\{\{/);
-  expect(attest).toMatch(
-    /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*actions\/attest-build-provenance@[^]*app-release\/release\.json[^]*verify_attestation[^]*build-test-app "\$GITHUB_SHA"/,
+  expect(verify).toContain("needs: build");
+  expect(verify).toContain("github.event_name == 'workflow_dispatch'");
+  expect(verify).toContain("build-test-app.yml@refs/heads/main");
+  expect(verify).not.toMatch(/npm run|working-directory: product|repository: \$\{\{/);
+  expect(verify).toMatch(
+    /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*record-descriptors\.sh build-test-app workflow_dispatch [^]*app-release\/release\.json[^]*archive: false/,
   );
 });
 

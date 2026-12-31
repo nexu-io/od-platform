@@ -61,9 +61,7 @@ it("only allows a main dispatch to smoke and archive the verified digest before 
   expect(jobs.archive.with.digest).toBe("${{ needs.verify.outputs.digest }}");
   expect(jobs.register.needs).toEqual(["verify", "smoke", "archive"]);
   expect(jobs.register.permissions).toEqual({ contents: "read" });
-  expect(text).not.toMatch(
-    /attest-build-provenance|docker push|publish-fixed-test|production-releases/,
-  );
+  expect(text).not.toMatch(/actions\/attest-|docker push|publish-fixed-test|production-releases/);
   for (const bad of [
     text.replace("actions: read", "actions: write"),
     text.replace("workflow_dispatch:", "push:"),

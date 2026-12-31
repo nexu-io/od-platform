@@ -91,15 +91,15 @@ Use letters, digits, dots, underscores, slashes and hyphens within the
 128-character image tag limit.
 
 The read-only job builds the remote host without bundling products. A separate
-job publishes `test-only-<branch-with-slashes-replaced-by-hyphens>-<sha>` and signs the image
-digest and `test-only.json`. The signed receipt binds the branch, SHA, tag,
-digest and Test target. The workflow signer and builder revision come from main.
+job publishes `test-only-<branch-with-slashes-replaced-by-hyphens>-<sha>` and records the image
+digest and SHA-256 of `test-only.json`. The receipt binds the branch, SHA, tag,
+digest and Test target. The workflow and builder revision come from main.
 
 Optional `register_orbit` defaults off. It requires a dedicated
 `ORBIT_SITE_MERGE_BUILD_TOKEN` in `orbit-test` scoped to registration for
 `app_c9df48f012a94294ae96abc09badf1c5` on Test only
-(`opengame-gw-sm.open-design.powerformer.net`). Registration verifies both
-attestations and records the integration ref, SHA and a `test-only` build ID in Orbit. The workflow
+(`opengame-gw-sm.open-design.powerformer.net`). Registration verifies the registry manifest
+and receipt against the publish job outputs and records the integration ref, SHA and a `test-only` build ID in Orbit. The workflow
 does not deploy or change pointers. Keep this application isolated from
 production targets and use the existing main workflows for other hosts.
 

@@ -60,7 +60,6 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-      attestations: read
       packages: read
     outputs:
       digest: ${{ steps.verify.outputs.digest }}
@@ -78,7 +77,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check the reviewed build, signed invocation and pulled host
+      - name: Check the reviewed build, run receipt and pulled host
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}

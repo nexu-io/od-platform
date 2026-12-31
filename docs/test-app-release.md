@@ -2,14 +2,14 @@
 
 ## Interface design
 
-A product supplies a browser-ready ESM build. The platform owns packing, signing,
+A product supplies a browser-ready ESM build. The platform owns packing, digest checks,
 archive verification and the pointer protocol. Game is the first product on this
 path. Fixed Test opts in separately for each product.
 
 | Boundary     | Contract                                                                                                                                                                                                                                                                                                      |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Registration | A reviewed build policy binds the App name to a repository, integration branch and dedicated Test publisher. A manual platform main build checks the requested product SHA against the branch tip. Only the platform job packs and signs the descriptor. Product code runs in a read-only job.                |
-| Release      | Schema 1 `release.json` binds the product manifest, source SHA, entry, shared ranges, routes, styles and every relative file's SHA-256. Its `version` hashes the JSON body without that field. The CLI installs the attested artifact under a per-product store.                                              |
+| Registration | A reviewed build policy binds the App name to a repository, integration branch and dedicated Test publisher. A manual platform main build checks the requested product SHA against the branch tip. Only the platform job packs and records the descriptor. Product code runs in a read-only job.              |
+| Release      | Schema 1 `release.json` binds the product manifest, source SHA, entry, shared ranges, routes, styles and every relative file's SHA-256. Its `version` hashes the JSON body without that field. The CLI installs the verified artifact under a per-product store.                                              |
 | Archive      | Under `app-releases/test/<app>/<version>/`, create `files/<relative-path>` conditionally, verify every read-back including collisions, then create and verify `release.json`. A partial upload never changes the pointer.                                                                                     |
 | Pointer      | The separate pointer publisher uses schema 2 at `test#<app>`, sort key `current`. Each generation CAS appends an audit row in the same transaction. Validate stable, optional candidate and immutable emergency fallback against all serving hosts. Rollback advances the generation and retains old objects. |
 | Registry     | Add an enabled product with a service URL and its name in `appDelivery`. Remove the Game fixture link, feature and synthetic upstream when enabling real Game. The gateway publishes no internal URLs. The default registry stays unchanged.                                                                  |
@@ -21,13 +21,16 @@ and switching a deployed pointer each require separate Test rollout coordination
 
 ## Producer handoff
 
+Set [`OD_RELEASE_BUILDS`](artifact-provenance.md#app-descriptors) for every
+graph used by the release CLI, including rollback targets.
+
 Register the repository, branch and artifact publisher in
 [`test-app-builds.json`](../registry/test-app-builds.json) through review. Each
 additional App needs its own prefix grants and publisher. For Motion use the
 [Test Motion procedure](#test-motion-archive-rehearsal). Keep Design, staging,
 local Motion and pinned Game rehearsal producers separate.
 
-Dispatch **Build signed fixed Test App** from platform main with `app=game`
+Dispatch **Build fixed Test App** from platform main with `app=game`
 and the reviewed 40-character SHA at the tip of `nexu-io/opengame` branch `main`. The
 workflow has no deployment or AWS step. It runs `node packages/game/build/install-hosted.mjs`
 and `npm run build:game:hosted` in the product checkout. The product must supply
@@ -60,7 +63,7 @@ node "$cli" archive --app game --environment test --store "$STORE" --to "$versio
   --source "$PRODUCT_SHA" --builder "$PLATFORM_SHA" --registry "$REGISTRY" --host "$SHELL_DIR"
 ```
 
-The archive command pins the platform signer and builder commit, checks the
+The archive command pins the platform workflow and builder commit, checks the
 product SHA, validates files and host compatibility and verifies S3 reads.
 On success it records the descriptor digest in `$STORE/test-<version>.sha256`.
 This local receipt guards against skipping the upload. It cannot prove current
@@ -108,7 +111,7 @@ on both replicas before choosing the partitions to rotate.
 - **Both mounted (1/1/1)**. Use the [dual-product registry](#test-motion-archive-rehearsal).
   The two products have independent transactions. Run every step for both.
 
-Use each mounted product's own signed graphs, archive receipts, store,
+Use each mounted product's own verified graphs, archive receipts, store,
 publisher and approval. Never change Pods until **every mounted product**
 passes preflight.
 
@@ -216,7 +219,7 @@ Never replace a host with `activate`, `set-pointer` or a direct write.
 For the isolated sm site use a checkout that also carries the sm registry
 and signer support. Use its exact paired registry, `game-mount-sm-28c51f5b`
 and `motion-mount-sm-28c51f5b` in the arguments and readbacks, and the
-matching `--builder` SHA for each product's signed graphs. Main alone does
+matching `--builder` SHA for each product's verified graphs. Main alone does
 not register those partitions. Never substitute the ordinary Test keys.
 
 ## Rotate the fixed Test gateway
@@ -240,7 +243,7 @@ image can use its four-line Test receipt on rollback. Use the checkout
 containing both this change and the Design release support for
 `test#design-mount-fixed-test`. Under the dedicated Design publisher,
 use `--app design --design-test-partition design-mount-fixed-test`, its
-own store, signed frames, distinct fallback and Design readback. When
+own store, verified frames, distinct fallback and Design readback. When
 both products are mounted, require the same pair and successful checks
 on **both Game and Design** before changing Pods in either direction.
 Keep the Design receipt requirement for Design finish.
@@ -250,7 +253,7 @@ Keep the Design receipt requirement for Design finish.
 Use this procedure only for the [OGSD lane](ogsd-game-mount.md) with an
 existing hosted release. A fresh key starts with one fingerprint via the
 initial activation above. Freeze product and gateway changes for the window.
-Keep the exact rendered registry, both image receipts, signed graphs and
+Keep the exact rendered registry, both image receipts, verified graphs and
 archive receipts. Verify both generations' hashed assets are archived and
 readable across replicas. Stop on a missing file or a URL collision.
 
@@ -381,7 +384,7 @@ For the fixed Test gateway, set the private registry field
 `gameTestPartition` to the reserved `game-mount-<suffix>` value and use the
 same value with `--game-test-partition` on every pointer command, including
 `status`. The publisher requires matching values for writes. Keep `--app game`
-for the signed graphs. Only the DynamoDB identity changes. The gateway reads
+for the verified graphs. Only the DynamoDB identity changes. The gateway reads
 the isolated key and retains the Game archive URLs. It never falls back to the
 ordinary Game partition.
 
@@ -389,9 +392,9 @@ This mode exposes anonymous JSON reads for health, the public games list,
 the external feed and agent runtimes. The gateway creates a new upstream
 request, without browser credentials. Other Game API calls, writes, Game
 authentication and redirects are unavailable. Keep the Motion callback and
-session unchanged. Restore the prior signed version with a new generation
+session unchanged. Restore the prior verified version with a new generation
 before disabling delivery, restoring the fixture and removing the two Test
-network rules. Keep the audit rows and both signed graphs for existing pages.
+network rules. Keep the audit rows and both verified graphs for existing pages.
 
 On fixed Test, both unsigned Game services also accept `GET` and `HEAD` at
 `/cloud-api/games` and `/cloud-api/games/external-feed`. The gateway uses the
@@ -462,10 +465,10 @@ before use. Stop on missing access or shared write permissions.
   `dynamodb:PutItem` on current and audit rows. Exclude this key from
   the Game publisher's writes. Neither publisher needs the other's role.
 
-Dispatch **Build signed fixed Test App** on platform main with `app=motion`
+Dispatch **Build fixed Test App** on platform main with `app=motion`
 and the reviewed tip of `nexu-io/openmotion` branch `pilot/mfe`. The read-only
-job builds and tests the package and composes the ESM distribution. The signing
-job packs it, checks the startup graph and attests the descriptor. Retain
+job builds and tests the package and composes the ESM distribution. The verification
+job packs it, checks the startup graph and records the descriptor digest. Retain
 `app-release` and both SHAs at each approved tip before advancing the branch.
 A historical SHA cannot be dispatched after the tip moves. The legacy
 `ci.yml` descriptor cannot be used for this partition. Verify the remote-capable

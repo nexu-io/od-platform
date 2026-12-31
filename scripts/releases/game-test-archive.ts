@@ -6,7 +6,7 @@ import { GAME_PRODUCT } from "../../registry/game-routing.ts";
 import { TEST_APP_ARCHIVE_PREFIX } from "../../registry/motion-delivery.ts";
 import { fileSha256 } from "../lib/gateway-inventory.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
-import { verifyReleaseAttestation } from "../lib/release-attestation.ts";
+import { verifyReleaseBuild } from "../lib/release-build.ts";
 import { gameFixtures } from "./game-test-graphs.ts";
 import testApps from "../../registry/test-app-builds.json" with { type: "json" };
 import { checkTestPublisher, publishTestObject } from "./test-archive.ts";
@@ -34,7 +34,7 @@ for (const { label, graph, descriptor } of gameFixtures) {
     fileSha256(file) !== hash
   )
     throw new Error(`Unexpected Test Game fixture: ${label}`);
-  await verifyReleaseAttestation(dir, GAME_PRODUCT, "test", release, source);
+  await verifyReleaseBuild(dir, GAME_PRODUCT, "test", release, source);
   checked.push({ graph, file, hash, metadata, descriptor });
 }
 
