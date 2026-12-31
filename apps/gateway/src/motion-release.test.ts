@@ -38,8 +38,9 @@ import {
 } from "../../../scripts/lib/motion-release-fixture.ts";
 
 const fixtureEnv = {
-  PATH: `${resolve("scripts/fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
-  FIXTURE_SIGNER: "ci",
+  PATH: `${resolve("scripts/fixtures/build-run")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+  OD_RELEASE_BUILDS: "a".repeat(40) + ":42.2",
+  FIXTURE_WORKFLOW: "ci",
 };
 
 const remoteLoading = { ...loading, html: '<div role="status">Remote opening…</div>' };
@@ -146,7 +147,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     release("install", "--artifact", a.artifactDir),
     {
       encoding: "utf8",
-      env: { ...fixtureEnv, FIXTURE_ATTESTATION: "missing" },
+      env: { ...fixtureEnv, FIXTURE_ARTIFACT: '{"digest":null}' },
     },
   );
   expect(unsignedInstall.status).toBe(1);
@@ -182,7 +183,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     );
   const wrongSigner = spawnSync(process.execPath, activate("b4", a.version), {
     encoding: "utf8",
-    env: { ...fixtureEnv, FIXTURE_SIGNER: "foreign" },
+    env: { ...fixtureEnv, FIXTURE_WORKFLOW: "foreign" },
   });
   expect(wrongSigner.status).toBe(1);
   expect(wrongSigner.stderr).toContain("App release provenance verification failed");
@@ -542,7 +543,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   );
   const unsignedRamp = spawnSync(process.execPath, ramp, {
     encoding: "utf8",
-    env: { ...fixtureEnv, FIXTURE_ATTESTATION: "missing" },
+    env: { ...fixtureEnv, FIXTURE_ARTIFACT: '{"digest":null}' },
   });
   expect(unsignedRamp.status).toBe(1);
   expect(unsignedRamp.stderr).toContain("App release provenance verification failed");
@@ -752,7 +753,7 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
     spawnSync(
       process.execPath,
       ["scripts/releases/motion-release.ts", ...args, "--app", "design", "--store", store],
-      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_SIGNER: "publish-design-test" } },
+      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_WORKFLOW: "publish-design-test" } },
     );
   const install = (artifactDir: string) => run("install", "--artifact", artifactDir);
   expect(install(motion.artifactDir).status).toBe(1);
@@ -760,7 +761,7 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
   const game = await artifact(temp.path, gameBody);
   const stagingGameBody = { ...gameBody, environment: "staging", hostFingerprint: "f".repeat(64) };
   const stagingGame = await artifact(temp.path, stagingGameBody);
-  const installGame = (artifactDir: string, environment: string, signer: string) =>
+  const installGame = (artifactDir: string, environment: string, workflow: string) =>
     spawnSync(
       process.execPath,
       [
@@ -775,7 +776,7 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
         "--store",
         join(temp.path, "game"),
       ],
-      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_SIGNER: signer } },
+      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_WORKFLOW: workflow } },
     );
   const unsignedGame = installGame(game.artifactDir, "test", "ci");
   expect(unsignedGame.status).toBe(1);

@@ -71,3 +71,15 @@ export function hasStagingPublisherSession() {
     process.env.AWS_DEFAULT_PROFILE === undefined,
   );
 }
+
+export function releaseBuild(version: string) {
+  const entries = process.env.OD_RELEASE_BUILDS?.split(",") ?? [];
+  const builds =
+    entries.length === 1 && !entries[0]?.includes("=")
+      ? entries
+      : entries
+          .filter((entry) => entry.startsWith(version + "="))
+          .map((entry) => entry.slice(version.length + 1));
+  const match = /^([a-f0-9]{40}):([1-9][0-9]{0,14})\.([1-9][0-9]{0,8})$/.exec(builds[0] ?? "");
+  if (builds.length === 1 && match) return { sha: match[1]!, run: match[2]!, attempt: match[3]! };
+}

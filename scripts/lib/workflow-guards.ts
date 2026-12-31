@@ -39,11 +39,11 @@ export const workflowGuards = new Map([
     "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-game-test.yml@refs/heads/main'",
   ],
   [
-    "build-test-app.yml/attest",
+    "build-test-app.yml/verify",
     "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main'",
   ],
   [
-    "ci.yml/attest-motion",
+    "ci.yml/verify-motion",
     "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'",
   ],
   [
@@ -79,7 +79,7 @@ export const workflowGuards = new Map([
     "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-design-test.yml@refs/heads/main'",
   ],
   [
-    "publish-design-test.yml/attest-build",
+    "publish-design-test.yml/verify-build",
     "github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'",
   ],
   [

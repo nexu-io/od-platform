@@ -16,6 +16,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      archive: ${{ steps.package.outputs.archive }}
       image: ${{ steps.package.outputs.image }}
       host: ${{ steps.package.outputs.host }}
       fingerprint: ${{ steps.package.outputs.fingerprint }}
@@ -54,10 +55,13 @@ jobs:
           host="$out/shell/.od-motion-host.json"
           image="od-platform-gateway:ogsd-$GITHUB_SHA"
           docker image save -o "$RUNNER_TEMP/ogsd.tar" "$image"
-          echo "image=$(docker image inspect "$image" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
-          echo "host=$(sha256sum "$host" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "fingerprint=$(jq -er .fingerprint "$host")" >> "$GITHUB_OUTPUT"
-          echo "motion=$(jq -er .commit compose/motion-pin.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo "archive=$(sha256sum "$RUNNER_TEMP/ogsd.tar" | cut -d' ' -f1)"
+            echo "image=$(docker image inspect "$image" --format '{{.Id}}')"
+            echo "host=$(sha256sum "$host" | cut -d' ' -f1)"
+            echo "fingerprint=$(jq -er .fingerprint "$host")"
+            echo "motion=$(jq -er .commit compose/motion-pin.json)"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ogsd-runtime
@@ -76,8 +80,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      attestations: write
-      id-token: write
     env:
       IMAGE: ghcr.io/nexu-io/od-platform-gateway
     outputs:
@@ -94,11 +96,13 @@ jobs:
         id: push
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ needs.build.outputs.archive }}
           ID: ${{ needs.build.outputs.image }}
           HOST_SHA: ${{ needs.build.outputs.host }}
         run: |
           set -euo pipefail
           test "$(gh api repos/nexu-io/od-platform/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(sha256sum "$RUNNER_TEMP/ogsd.tar" | cut -d' ' -f1)" = "$ARCHIVE"
           docker image load -i "$RUNNER_TEMP/ogsd.tar"
           test "$(docker image inspect "od-platform-gateway:ogsd-$GITHUB_SHA" --format '{{.Id}}')" = "$ID"
           tag="$IMAGE:ogsd-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -115,19 +119,8 @@ jobs:
           docker cp "$container:/app/shell/.od-motion-host.json" "$RUNNER_TEMP/host.json"
           test "$(sha256sum "$RUNNER_TEMP/host.json" | cut -d' ' -f1)" = "$HOST_SHA"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          create-storage-record: false
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-      - name: Verify OGSD image provenance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          source scripts/lib/verify-attestation.sh
-          verify_attestation "oci://$IMAGE@$DIGEST" ogsd-gateway "$GITHUB_SHA"
+          source scripts/lib/verify-build.sh
+          verify_registry_digest "$tag" "$digest"
 
   archive:
     needs: publish

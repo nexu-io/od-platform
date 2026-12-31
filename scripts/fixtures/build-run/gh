@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == api && "$3 $4" == "--hostname github.com" ]] || exit 1
+workflow=${FIXTURE_WORKFLOW:?}
+sha=${FIXTURE_SOURCE:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+event=workflow_dispatch
+if [[ "$workflow" == ci ]]; then event=push; fi
+case "$2" in
+  repos/nexu-io/od-platform/actions/runs/42/attempts/2)
+    jq -cn --arg path ".github/workflows/$workflow.yml" --arg event "$event" --arg sha "$sha" \
+      --argjson changes "${FIXTURE_RUN:-null}" '
+      {id:42,run_attempt:2,$path,$event,status:"completed",conclusion:"success",
+       repository:{full_name:"nexu-io/od-platform",id:1482228800},head_repository:{id:1482228800},
+       head_sha:$sha,head_branch:"main"} + $changes' ;;
+  repos/nexu-io/od-platform/actions/runs/42/artifacts\?name=release-42-2-*.json)
+    name=${2##*=}
+    digest=${name#release-42-2-}
+    jq -cn --arg name "$name" --arg digest "sha256:${digest%.json}" --arg sha "$sha" \
+      --argjson changes "${FIXTURE_ARTIFACT:-null}" '
+      {total_count:1,artifacts:[({id:24,$name,$digest,expired:false,workflow_run:{
+        id:42,repository_id:1482228800,head_repository_id:1482228800,head_branch:"main",head_sha:$sha}} + $changes)]}' ;;
+  *) exit 1 ;;
+esac

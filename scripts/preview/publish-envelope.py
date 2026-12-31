@@ -8,7 +8,6 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -51,7 +50,9 @@ def accepted_artifact(pr, sha, run, artifact, workflow_id):
     build = gh(f"actions/runs/{run}")
     workflow = gh("actions/workflows/pr-preview-build.yml")
     require(build["id"] == run and build["workflow_id"] == workflow["id"] == workflow_id and
-            workflow["path"] == ".github/workflows/pr-preview-build.yml" and workflow["state"] == "active" and
+            build["repository"]["id"] == build["head_repository"]["id"] == 1482228800 and
+            build["repository"]["full_name"] == REPO and
+            build["path"] == workflow["path"] == ".github/workflows/pr-preview-build.yml" and workflow["state"] == "active" and
             re.fullmatch(r"[a-f0-9]{40}", build["head_sha"]) and
             build["head_repository"]["full_name"] == REPO and build["head_branch"] == "main" and
             build["event"] == "workflow_dispatch" and build["status"] == "completed" and
@@ -59,6 +60,8 @@ def accepted_artifact(pr, sha, run, artifact, workflow_id):
     metadata = gh(f"actions/artifacts/{artifact}")
     require(metadata["id"] == artifact and metadata["name"] == "od-frontend-preview" and
             metadata["expired"] is False and metadata["workflow_run"]["id"] == run and
+            metadata["workflow_run"]["repository_id"] == metadata["workflow_run"]["head_repository_id"] == 1482228800 and
+            metadata["workflow_run"]["head_branch"] == "main" and
             metadata["workflow_run"]["head_sha"] == build["head_sha"] and
             0 < metadata["size_in_bytes"] <= MAX_BYTES + 65536,
             "Artifact does not match trusted build")
@@ -67,13 +70,6 @@ def accepted_artifact(pr, sha, run, artifact, workflow_id):
     archive_hash = digest(archive)
     require(metadata["digest"] == f"sha256:{archive_hash}" and len(archive) <= MAX_BYTES + 65536,
             "Artifact archive digest or size mismatch")
-    with tempfile.TemporaryDirectory(prefix="od-preview-attestation-") as directory:
-        subject = Path(directory) / "od-frontend-preview.zip"
-        subject.write_bytes(archive)
-        call("gh", "attestation", "verify", str(subject), "--hostname", "github.com", "--repo", REPO,
-             "--cert-identity", f"https://github.com/{REPO}/.github/workflows/pr-preview-build.yml@refs/heads/main",
-             "--source-ref", "refs/heads/main", "--source-digest", build["head_sha"],
-             "--deny-self-hosted-runners", "--predicate-type", "https://slsa.dev/provenance/v1")
     return archive, archive_hash, build["head_sha"]
 def read_graph(archive, expected):
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:

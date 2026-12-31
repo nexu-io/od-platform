@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { tempDirectory } from "./lib/temp-directory.ts";
-import { orbitRequestServer } from "./lib/orbit-request-fixture.ts";
+import { gatewayBuildMismatches, orbitRequestServer } from "./lib/orbit-request-fixture.ts";
 
 const run = promisify(execFile);
 const accepted = {
@@ -34,8 +34,11 @@ it("publishes only the exact archived digest to the Test target and records the 
   const output = join(dir.path, "output");
   const evidence = join(dir.path, "fixed-test-publication-evidence.json");
   const env = {
-    PATH: `${join(import.meta.dirname, "fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
-    FIXTURE_SIGNER: "gateway-release",
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    GITHUB_REPOSITORY_ID: "1482228800",
+    GITHUB_WORKFLOW_REF:
+      "nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main",
+    VERIFIED_BUILD: "gateway-release:push:" + sha + ":nexu-io/od-platform:42.2:" + digest,
     ALL_PROXY: origin,
     NO_PROXY: "127.0.0.1",
     ORBIT_PUBLICATION_URL: endpoint.href,
@@ -73,11 +76,7 @@ it("publishes only the exact archived digest to the Test target and records the 
   expect(existsSync(summary)).toBe(false);
   expect(existsSync(evidence)).toBe(false);
 
-  for (const denial of [
-    { FIXTURE_ATTESTATION: "missing" },
-    { FIXTURE_SIGNER: "wrong-workflow" },
-    { FIXTURE_SOURCE: "c".repeat(40) },
-  ]) {
+  for (const denial of gatewayBuildMismatches(env)) {
     await expect(
       run("bash", [script], { env: { ...env, ...denial }, timeout: 4_000 }),
     ).rejects.toThrow("Gateway provenance verification failed");

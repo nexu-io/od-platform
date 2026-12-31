@@ -68,15 +68,19 @@ function simulate(fault = "", receipt: Partial<typeof expected> = expected) {
     id: fault === "run" ? 43 : 42,
     repository,
     head_repository: repository,
-    head_branch: "main",
+    head_branch: fault === "branch" ? "test" : "main",
     workflow_id: 443137702,
-    path: caller,
-    event: "workflow_dispatch",
+    path: fault === "workflow" ? "other" : caller,
+    run_attempt: fault === "attempt" ? 1 : 2,
+    head_sha: fault === "commit" ? "a".repeat(40) : sha,
+    conclusion: fault === "conclusion" ? "failure" : "success",
+    event: fault === "event" ? "push" : "workflow_dispatch",
     referenced_workflows: [
       {
         sha,
         ref: "refs/heads/main",
-        path: repo + "/.github/workflows/production-gateway.yml@" + sha,
+        path:
+          fault === "callee" ? "other" : repo + "/.github/workflows/production-gateway.yml@" + sha,
       },
     ],
   });
@@ -106,20 +110,6 @@ function simulate(fault = "", receipt: Partial<typeof expected> = expected) {
       },
     ],
   });
-  const predicate = {
-    runDetails: {
-      metadata: {
-        invocationId: `https://github.com/${repo}/actions/runs/42/attempts/${fault === "attempt" ? 1 : 2}`,
-      },
-    },
-    buildDefinition: {
-      externalParameters: { workflow: { path: caller } },
-      internalParameters: {
-        github: { event_name: "workflow_dispatch", repository_id: String(repository.id) },
-      },
-    },
-  };
-  save("signed", [{ verificationResult: { statement: { predicate } } }]);
   save("inventory", { schema: 1, products: fault === "bundled" ? { motion: {} } : {} });
   stub(
     "git",
@@ -139,10 +129,6 @@ case "$2" in
   */attempts/2/jobs*) cat "$RUNNER_TEMP/jobs" ;;
   */runs/42/artifacts?name=production-receipt-42-2) cat "$RUNNER_TEMP/artifacts" ;;
   */artifacts/901/zip) cat "$RUNNER_TEMP/receipt.zip" ;;
-  verify)
-    [[ "$3" == "oci://${image}@$DIGEST" && "\${*: -2}" == "--format json" ]]
-    bash scripts/fixtures/attestation/gh "\${@:1:$#-2}"
-    cat "$RUNNER_TEMP/signed" ;;
   *) exit 1 ;;
 esac`,
   );
@@ -175,8 +161,6 @@ esac`,
       BUILD_RUN: "42",
       BUILD_ATTEMPT: "2",
       DESTINATION: fault === "destination" ? "app_other" : "app_3c25fc36b31149c5a31a993e0ab9ba64",
-      FIXTURE_SIGNER: fault === "signer" ? "gateway-release" : "production-gateway",
-      FIXTURE_SOURCE: sha,
       MANIFEST: fault === "digest" ? "wrong" : "manifest",
     },
     encoding: "utf8",
@@ -189,7 +173,7 @@ esac`,
   };
 }
 
-it("binds the downloaded receipt and signed invocation to the pulled host", () => {
+it("binds the downloaded receipt and original invocation to the pulled host", () => {
   const result = simulate();
   expect(result.computed).toEqual(expected);
   expect(result.stderr).toBe("");
@@ -198,7 +182,12 @@ it("binds the downloaded receipt and signed invocation to the pulled host", () =
 });
 
 it.each([
-  "signer",
+  "callee",
+  "workflow",
+  "commit",
+  "branch",
+  "event",
+  "conclusion",
   "regular",
   "digest",
   "run",

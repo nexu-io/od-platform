@@ -111,9 +111,8 @@ jobs:
       contents: read
       pull-requests: read
       packages: write
-      attestations: write
-      id-token: write
     outputs:
+      receipt: ${{ steps.push.outputs.receipt }}
       digest: ${{ steps.push.outputs.digest }}
       ref: ${{ needs.build.outputs.ref }}
     steps:
@@ -149,16 +148,7 @@ jobs:
           test "$(docker image inspect "$IMAGE@$digest" --format '{{.Id}}')" = "$runtime"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           printf 'Test-only %s from %s at %s\n' "$tag" "$SOURCE_REF" "$digest" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          create-storage-record: false
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          create-storage-record: false
-          subject-path: ${{ runner.temp }}/test-only.json
+          echo "receipt=$GITHUB_SHA:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT:$(sha256sum "$RUNNER_TEMP/test-only.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-only-receipt-${{ github.run_id }}-${{ github.run_attempt }}
@@ -180,7 +170,6 @@ jobs:
       contents: read
       pull-requests: read
       packages: read
-      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -201,5 +190,6 @@ jobs:
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_SITE_MERGE_BUILD_TOKEN }}
           ORBIT_RELEASE_SOURCE_REF: ${{ needs.publish.outputs.ref }}
           ORBIT_RELEASE_SOURCE_SHA: ${{ inputs.source }}
+          BUILD_RECEIPT: ${{ needs.publish.outputs.receipt }}
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: bash scripts/register-site-merge-gateway.sh

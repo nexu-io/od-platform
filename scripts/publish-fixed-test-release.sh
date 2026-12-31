@@ -14,8 +14,8 @@ rm -f "$evidence"
 }
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid release source SHA" >&2; exit 1; }
 
-source "$(dirname "$0")/lib/verify-attestation.sh"
-verify_attestation "oci://ghcr.io/nexu-io/od-platform-gateway@$DIGEST" gateway-release "$GITHUB_SHA" || { echo "Gateway provenance verification failed" >&2; exit 1; }
+source "$(dirname "$0")/lib/verify-build.sh"
+verify_gateway_build gateway-release "$GITHUB_SHA" || { echo "Gateway provenance verification failed" >&2; exit 1; }
 
 build_id="$GITHUB_REPOSITORY:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
 build_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -84,7 +84,7 @@ if ! receipt=$(jq -ers 'select(length == 1) | .[0] |
   exit 1
 fi
 IFS=$'\t' read -r release deployment state generation <<< "$receipt"
-printf '### Orbit fixed Test publication\n\nRelease `%s` for `%s`; deployment `%s`, receipt `%s`, generation `%s`.\n\nActual deployment health must be checked in Orbit.\n' \
+printf "### Orbit fixed Test publication\n\nRelease \`%s\` for \`%s\`; deployment \`%s\`, receipt \`%s\`, generation \`%s\`.\n\nActual deployment health must be checked in Orbit.\n" \
   "$release" "$DIGEST" "$deployment" "$state" "$generation" | tee -a "$GITHUB_STEP_SUMMARY"
 
 jq -c --arg registeredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg releaseId "$release" \

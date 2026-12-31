@@ -8,9 +8,9 @@ import { promisify } from "node:util";
 import { createServer } from "node:http";
 import { once } from "node:events";
 
-export const signer = "build-game-test";
+export const workflow = "build-game-test";
 export const source = "a".repeat(40);
-export const fixtures = resolve("scripts/fixtures/attestation");
+export const fixtures = resolve("scripts/fixtures/build-run");
 export const publisher =
   "arn:aws:sts::186593931982:assumed-role/refly-test-od-game-artifact-publisher/fixture";
 
@@ -36,7 +36,8 @@ export function replaceOption(args: string[], flag: string, value?: string) {
 function archiveEnvironment(root: string, overrides: object) {
   return {
     PATH: `${root}:${fixtures}:${dirname(process.execPath)}:/usr/bin:/bin`,
-    FIXTURE_SIGNER: signer,
+    OD_RELEASE_BUILDS: "a".repeat(40) + ":42.2",
+    FIXTURE_WORKFLOW: workflow,
     FIXTURE_SOURCE: source,
     FIXTURE_ROLE: publisher,
     AWS_ACCESS_KEY_ID: "fixture",
@@ -168,7 +169,7 @@ export async function pointerFixture(root: string, product = "game") {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing local DynamoDB endpoint");
   const env = archiveEnvironment(root, {
-    FIXTURE_SIGNER: "build-test-app",
+    FIXTURE_WORKFLOW: "build-test-app",
     FIXTURE_ROLE: publisher.replace(
       "game-artifact",
       product === MOTION_PRODUCT ? "motion-pointer" : "release-pointers",

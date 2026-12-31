@@ -20,15 +20,19 @@ function check(job: object, changes: object = {}) {
     ]),
   );
 }
-it("accepts explicit read-only checks and a main push only attestation", () => {
+it("accepts explicit read-only checks and a main push only verification", () => {
   expect(check({})).toEqual([]);
-  const attest = { steps, permissions: { "id-token": "write", attestations: "write" } };
+  const verify = { steps, permissions: { contents: "read" } };
   const job = {
-    ...attest,
+    ...verify,
     if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'",
   };
-  expect(check({}, { jobs: { "attest-motion": job } })).toEqual([]);
-  expect(check({}, { jobs: { "attest-motion": attest } })).not.toEqual([]);
+  expect(check({}, { jobs: { "verify-motion": job } })).toEqual([]);
+  expect(check({}, { jobs: { "verify-motion": verify } })).not.toEqual([]);
+  for (const key of ["attestations", "id-token"]) {
+    const privileged = { ...job, permissions: { [key]: "write" } };
+    expect(check({}, { jobs: { "verify-motion": privileged } })).not.toEqual([]);
+  }
 });
 it("requires the exact non-deploying orbit-test environment only on fixed Test registration", () => {
   const name = "gateway-release.yml";

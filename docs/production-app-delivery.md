@@ -54,8 +54,8 @@ Mixed modes fail before publication. A push to main never selects this job.
 The read-only build packages a clean archive of the dispatched commit.
 A separate publisher verifies the archive SHA-256, runtime image ID and main
 tip. It pushes only `ghcr.io/nexu-io/od-platform-gateway:prod-host-<sha>-<run>-<attempt>`,
-pulls the digest back, checks the shared files and verifies the GitHub build
-provenance against `production-gateway.yml` and the exact main commit.
+pulls the digest back, checks the shared files and checks the registry manifest
+against the digest returned by the push.
 Keep the `production-receipt-<run>-<attempt>` artifact with the approval evidence.
 Its `receipt.json` records the image digest, source SHA, host descriptor SHA-256,
 fingerprint, shared file hashes and the reviewed Motion pin. The pin is reference
@@ -117,7 +117,7 @@ The build checks the compiled gateway for the production verifier and rejects
 the Test bundle. The publisher rechecks the main tip, verifies the archive and
 runtime ID, Linux/amd64 image metadata, Studio label and revision, and pushes only
 `ghcr.io/nexu-io/od-platform-gateway:prod-studio-<sha>-<run>-<attempt>`.
-It pulls the digest, checks the shared files, and verifies build provenance
+It pulls the digest, checks the shared files, and verifies the manifest digest
 for this exact run and attempt.
 
 The smoke job pulls that digest anonymously and probes health and readiness
@@ -126,8 +126,8 @@ the digest and `studio-receipt-<run>-<attempt>/receipt.json` for audit.
 
 Set `ORBIT_OD_STUDIO_APP_ID` in the repository or the `orbit-test` environment
 to the dedicated Studio application ID. Configure `ORBIT_OD_STUDIO_BUILD_TOKEN`
-as its build-only secret in `orbit-test`. The registration step checks provenance
-again against `production-gateway.yml` and posts the digest to Orbit's releases
+as its build-only secret in `orbit-test`. The registration step checks the verified build
+output from `production-gateway.yml` and posts the digest to Orbit's releases
 endpoint. Missing credentials fail registration when an app ID is configured.
 Rerun the failed job to reuse the publisher's build ID and app-scoped idempotency
 key. A full rebuild produces a new build ID.

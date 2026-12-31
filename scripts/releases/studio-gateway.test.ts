@@ -50,12 +50,10 @@ it("isolates Studio from host, Test, composition, bootstrap and registration", (
   );
   expect(workflow).toContain("'studio-receipt' || 'production-receipt'");
   expect(workflow).toContain(
-    'verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"',
+    'record_gateway_build production-gateway "$IMAGE:$variant-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$DIGEST"',
   );
   expect(workflow).toContain('docker pull "$IMAGE@$digest"');
-  expect(workflow).toContain(
-    'verify_gateway_run "$RUNNER_TEMP/provenance.json" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"',
-  );
+  expect(workflow).toContain("value: ${{ jobs.publish.outputs.verified }}");
   expect(workflow).toContain('.Os == "linux" and .Architecture == "amd64"');
 });
 
@@ -149,6 +147,8 @@ it("binds the verified Studio receipt to a dedicated digest-only Orbit handoff",
     expect(receipt(tag.replace("prod-studio", invalid)).status).not.toBe(0);
   expect(receipt(tag.replace("-42-2", "-42-1")).status).not.toBe(0);
   expect(receipt(tag, "sha256:abcd").status).not.toBe(0);
+  for (const env of [{ GITHUB_REF: "refs/heads/Main" }, { GITHUB_WORKFLOW_REF: "other" }])
+    expect(invoke('studio_receipt "$@"', [temp.path, tag, digest], env).status).not.toBe(0);
   writeFileSync(join(temp.path, facade["react-router"]), "changed");
   expect(receipt().status).not.toBe(0);
 });
@@ -262,25 +262,21 @@ it("skips superseded Studio pushes without admitting a stale manual dispatch", (
 });
 
 it("requires provenance for the triggering event and original attempt", () => {
-  using temp = tempDirectory("od-studio-provenance-");
-  const proof = join(temp.path, "proof");
-  const predicate = {
-    runDetails: {
-      metadata: {
-        invocationId: "https://github.com/nexu-io/od-platform/actions/runs/42/attempts/2",
-      },
-    },
-    buildDefinition: {
-      externalParameters: { workflow: { path: ".github/workflows/publish-gateway-image.yml" } },
-      internalParameters: { github: { event_name: "push", repository_id: "1482228800" } },
-    },
-  };
-  writeFileSync(proof, JSON.stringify([{ verificationResult: { statement: { predicate } } }]));
+  const digest = "sha256:" + "e".repeat(64);
   const check = (event: string, attempt = "2") =>
     invoke(
-      'source scripts/lib/verify-attestation.sh; verify_gateway_run "$1" 42 "$2"',
-      [proof, attempt],
-      { GITHUB_EVENT_NAME: event },
+      'source scripts/lib/verify-build.sh; verify_gateway_build production-gateway "$GITHUB_SHA"',
+      [],
+      {
+        GITHUB_EVENT_NAME: event,
+        GITHUB_REPOSITORY_ID: "1482228800",
+        GITHUB_REPOSITORY: "nexu-io/od-platform",
+        GITHUB_SERVER_URL: "https://github.com",
+        DIGEST: digest,
+        ORBIT_RELEASE_BUILD_ID: "nexu-io/od-platform:42.2",
+        VERIFIED_BUILD:
+          "production-gateway:push:" + sha + ":nexu-io/od-platform:42." + attempt + ":" + digest,
+      },
     );
   expect(check("push").status).toBe(0);
   expect(check("workflow_dispatch").status).not.toBe(0);
@@ -302,6 +298,7 @@ it("gates Studio registration on a credential-free smoke and the environment app
   const register = job.steps.at(-1);
   expect(register.env).toMatchObject({
     DIGEST: smoke.steps[0].env.DIGEST,
+    VERIFIED_BUILD: "${{ needs.production-studio.outputs.verified }}",
     ORBIT_APP_ID: "${{ vars.ORBIT_OD_STUDIO_APP_ID }}",
     ORBIT_IDEMPOTENCY_SCOPE: "${{ vars.ORBIT_OD_STUDIO_APP_ID }}",
     ORBIT_RELEASE_SOURCE_SHA: "${{ github.sha }}",

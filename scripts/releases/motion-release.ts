@@ -50,7 +50,7 @@ import {
 import { archiveTestApp, checkArchiveReceipt, checkTestPointerPublisher } from "./test-archive.ts";
 import { assertStagingRole } from "./staging-aws.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
-import { verifyReleaseAttestation } from "../lib/release-attestation.ts";
+import { verifyReleaseBuild } from "../lib/release-build.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
 import { readReceiptWarnings, warnSymbols, type SymbolRelease } from "../lib/symbol-receipt.ts";
 
@@ -155,14 +155,7 @@ function verifyArtifact(
   release: Awaited<ReturnType<typeof checkedRelease>>,
   builder?: string,
 ) {
-  return verifyReleaseAttestation(
-    directory,
-    app,
-    values.environment,
-    release,
-    builder,
-    motionPartition,
-  );
+  return verifyReleaseBuild(directory, app, values.environment, release, builder, motionPartition);
 }
 
 async function install(root: string, artifact: string) {

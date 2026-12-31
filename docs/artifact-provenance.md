@@ -1,72 +1,80 @@
 # Release artifact provenance
 
-Release admission uses GitHub Artifact Attestations (Sigstore and the in-toto
-SLSA v1 build predicate). The producer signs the immutable subject, not an image
-tag, build URL or human approval. Use a current GitHub CLI (2.102.0 or later)
-with read access to the repository and, for OCI subjects, the registry.
-Verification and publication fail closed on missing attestations, an unexpected
-certificate, tampered bytes or unavailable verification services.
+Release admission compares SHA-256 digests with build job outputs or GitHub
+Actions records for `nexu-io/od-platform` (repository ID `1482228800`).
+This is weaker than signed provenance. It relies on GitHub's live API, trusted
+workflow code, job isolation and registry integrity. There is no independently
+verifiable builder signature, SLSA predicate or proof of runner identity.
+Missing, expired or conflicting evidence and API errors block admission.
 
-| Subject                                                             | Trusted signing workflow in `nexu-io/od-platform` on `refs/heads/main` |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Main gateway GHCR digest                                            | `gateway-release.yml` (reusable)                                       |
-| Staging gateway digest, graph descriptors, receipt                  | `publish-staging-release.yml`                                          |
-| Registered fixed Test App descriptor (including remote Motion)      | [`build-test-app.yml`](test-app-release.md) on platform main           |
-| Pinned Test Game fixture descriptors                                | `build-game-test.yml` on platform main                                 |
-| Local and legacy Motion graph descriptor                            | `ci.yml` (main push only)                                              |
-| Fixed Test Design image archive, build record and graph descriptors | `publish-design-test.yml`                                              |
-| Fixed Test Design ECR digest                                        | `publish-design-test-artifacts.yml` (reusable)                         |
-| Pilot PR preview ZIP                                                | `pr-preview-build.yml`                                                 |
+## Gateway images
 
-All verifiers require the repository, the exact workflow certificate identity
-(including main ref), the source ref, the SLSA provenance predicate and a
-GitHub-hosted runner. When the platform build SHA is known, it is required too.
-For App graphs built from another product repository, the verified descriptor
-records the product source SHA; the signing certificate identifies the
-platform build, not a signature from the product repository.
+- Same-run publishers compare the pushed digest with the manifest at the build
+  tag. Registration checks the producer output against the workflow, main
+  commit, event, run and digest. Studio retains the original attempt on retry.
+  Site merge also checks the regenerated Test receipt against the publish job
+  output. Design compares the push result with the ECR tag digest.
+- Production host registration verifies the original successful main dispatch,
+  reusable workflow revision, jobs and attempt. It hashes the Actions receipt ZIP
+  and compares the receipt with the tag, digest and files from the pulled host.
+- The fixed Test bootstrap predates receipt uploads. Only the pinned
+  [original run](https://github.com/nexu-io/od-platform/actions/runs/48018245129)
+  and commit are eligible. Its run tag and fresh archive must both match the
+  digest pinned in the workflow.
+- Existing Orbit registrations keep their original digest, source and build URL.
+  Deployment and runtime reads do not depend on Actions artifact retention.
 
-## Operators
+## App descriptors
 
-- Gateway Orbit registration (including auto-publication to fixed Test) verifies
-  the exact image digest and platform source SHA before calling Orbit. The legacy
-  bootstrap path does not exempt the old RC from verification. Rebuild reviewed
-  main rather than attempting to register a pre-attestation image. The signer
-  identity covers all gateway build variants; the protected workflow's existing
-  Motion and remote-host admission checks select the allowed variant for each target.
-- The independent release descriptor `release.json` covers the release identity,
-  mount manifest and every public file hash. Download the graph from the trusted
-  CI run or immutable archive, preserve the descriptor bytes, and use the release
-  CLI for installation and pointer changes. The CLI recomputes every file hash
-  and verifies every immutable target (stable, candidate and emergency fallback)
-  before moving the pointer. For staging use `--environment staging`; staging
-  graphs and non-staging graphs have distinct metadata and signer policies.
-  B4 is a packaged gateway fallback, not an independent graph.
-- Local unsigned fixtures are only supported in test processes with the test
-  verifier, not by an option to the release CLI. The CI smoke job exercises
-  local file-store management using that fixture; a separate main-only job
-  attests the independently built Motion descriptor using the real action.
-- The Design build job has no OIDC or deployment credentials. A separate job
-  attests the downloaded build outputs, and the protected publishing job
-  verifies them before loading the image or requesting AWS credentials.
-  Its signed build record binds all three file digests and the build attempt.
-  Rerun all jobs, not only failed jobs, if a new attempt must publish.
-- The preview publisher verifies the downloaded ZIP against the exact workflow
-  and platform SHA before signing the existing Test preview envelope. The
-  envelope's separate Ed25519 signature and Access/PR/baseline checks remain
-  necessary. Keep that signing key with the trusted publisher; the gateway
-  trusts its envelope, not arbitrary GitHub attestation metadata.
+Use an authenticated GitHub CLI with Actions read access, Bash and jq. Keep
+the platform commit, run ID and attempt from each approved build. Set
+`OD_RELEASE_BUILDS` before installing, archiving or changing pointers with
+the independent release CLI. The value has no default and contains no secrets.
+For a single build use the first form. For targets from different builds use
+the second form, keyed by the full `version` of each graph.
 
-Previously archived unsigned graphs cannot be activated or ramped through the
-release CLI. Rebuild and archive signed replacements for all immutable targets
-before the first pointer change after adopting the policy. This includes any
-retained rollback target. A Test Game graph without a reviewed signed producer
-is not eligible for activation. The gateway continues serving already-selected
-graphs; no runtime network dependency on Sigstore is introduced.
+```sh
+export OD_RELEASE_BUILDS="$PLATFORM_SHA:$RUN_ID.$ATTEMPT"
+export OD_RELEASE_BUILDS="$STABLE=$SHA_A:$RUN_A.$ATTEMPT_A,$FALLBACK=$SHA_B:$RUN_B.$ATTEMPT_B"
+```
+
+The CLI verifies each target's files and checks the exact bytes of `release.json`
+against the Actions digest of the uncompressed artifact
+`release-<run>-<attempt>-<descriptor-sha256>.json`. It requires a successful
+main build at the specified platform SHA. The descriptor binds the product
+source, which may differ from that SHA. The original packaged artifacts and
+archive paths are unchanged.
+
+| Graph                                       | Required workflow             | Event     |
+| ------------------------------------------- | ----------------------------- | --------- |
+| Independent Motion                          | `ci.yml`                      | main push |
+| Registered Test App including remote Motion | `build-test-app.yml`          | manual    |
+| Pinned Test Game fixtures                   | `build-game-test.yml`         | manual    |
+| Staging Motion and Game                     | `publish-staging-release.yml` | manual    |
+| Design Test candidate and fallback          | `publish-design-test.yml`     | manual    |
+
+Use a fresh reviewed build if a descriptor record is unavailable, including
+for older graphs that predate these uploads. Plan for artifact retention when
+selecting rollback targets. B4 is a packaged fallback. The local CI smoke uses
+a test fixture. The main-only verification job independently checks the
+downloaded Motion descriptor against the build output.
+
+The read-only Design build record binds the run, attempt, commits, image
+archive and both descriptors. Verification and protected publication each
+check its digest before using the files. Rerun all jobs for a new attempt.
+
+## Preview
+
+The preview workflow hashes the downloaded ZIP against the upload output.
+The publisher verifies the successful main dispatch, artifact identity,
+archive digest and embedded PR and build metadata before signing the
+existing Test envelope. The separate Ed25519 signature and Access, PR and
+baseline checks remain necessary.
 
 ## CI credentials
 
 AWS role assumption uses GitHub OIDC; npm publication uses trusted publishing;
-GHCR and the attestation API use job-scoped GitHub credentials. The remaining
+GHCR and the Actions API use job-scoped GitHub credentials. The remaining
 static secrets are Orbit release-registration tokens and the Sentry CI upload
 token. Restrict each Orbit token to its dedicated application and release
 registration/publication scope, avoid personal/admin tokens, and target a
@@ -76,6 +84,5 @@ Sentry token dedicated to CI upload (`org:ci`) and rotate it at most every
 
 The repository's immutable OIDC subject includes its owner and repository IDs.
 Keep the existing AWS trust conditions for the exact repository, ref or
-environment and workflow; do not broaden them for the signing jobs. Immutable
-GitHub releases are an additional repository setting, independent of the
-attestation admission checks.
+environment and workflow. Immutable GitHub releases are an independent
+repository setting.

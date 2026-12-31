@@ -189,6 +189,8 @@ jobs:
           retention-days: 7
 
   compose-motion:
+    outputs:
+      descriptor: ${{ steps.descriptor.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -295,8 +297,8 @@ jobs:
         env:
           MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
         run: |
-          export PATH="$GITHUB_WORKSPACE/scripts/fixtures/attestation:$PATH"
-          export FIXTURE_SIGNER=ci
+          export PATH="$GITHUB_WORKSPACE/scripts/fixtures/build-run:$PATH"
+          export FIXTURE_WORKFLOW=ci OD_RELEASE_BUILDS=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:42.2
           jq '.motionDelivery = "import-map"' e2e/motion-smoke/registry.json > .compose/remote-registry.json
           version=$(node scripts/releases/motion-release.ts install --store .compose/remote-store --artifact .compose/motion-release)
           mkdir -m 700 "$RUNNER_TEMP/symbol-receipts"
@@ -315,6 +317,8 @@ jobs:
             --expect b4 --to "$version" --actor github-ci --reason 'Validate pinned Motion'
           OD_MOTION_STORE=.compose/remote-store OD_SMOKE_REGISTRY_PATH=.compose/remote-registry.json \
             OD_SMOKE_SHELL_DIR=.compose/remote-shell pnpm e2e:motion --grep 'loads Motion from the document import map'
+      - id: descriptor
+        run: echo "digest=$(sha256sum .compose/motion-release/release.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Upload independent release and host metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -332,34 +336,34 @@ jobs:
           path: e2e/test-results/
           retention-days: 7
 
-  attest-motion:
-    name: Attest the independent Motion release from main
+  verify-motion:
+    name: Verify the independent Motion release from main
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     needs: compose-motion
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: motion-independent-release
           path: ${{ runner.temp }}/motion-independent-release
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          create-storage-record: false
-          subject-path: ${{ runner.temp }}/motion-independent-release/motion-release/release.json
-      - name: Verify the signed independent Motion descriptor
+      - name: Record descriptor digests for release verification
+        id: records
         env:
-          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.compose-motion.outputs.descriptor }}
         run: |
-          gh attestation verify "$RUNNER_TEMP/motion-independent-release/motion-release/release.json" \
-            --repo nexu-io/od-platform \
-            --cert-identity https://github.com/nexu-io/od-platform/.github/workflows/ci.yml@refs/heads/main \
-            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
-            --predicate-type https://slsa.dev/provenance/v1
+          test "$(sha256sum "$RUNNER_TEMP/motion-independent-release/motion-release/release.json" | cut -d' ' -f1)" = "$EXPECTED"
+          bash scripts/lib/record-descriptors.sh ci push "$RUNNER_TEMP/motion-independent-release/motion-release/release.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: ${{ steps.records.outputs.descriptor1 }}
+          if-no-files-found: error
 
   # Report only. The full offline smoke runs even if scope discovery fails.
   consumer-compat:

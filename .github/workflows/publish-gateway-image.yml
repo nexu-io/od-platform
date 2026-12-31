@@ -72,8 +72,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      attestations: write
-      id-token: write
     uses: ./.github/workflows/production-gateway.yml
 
   reject-mixed-studio:
@@ -119,8 +117,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      attestations: write
-      id-token: write
     uses: ./.github/workflows/production-gateway.yml
 
   smoke-studio:
@@ -173,7 +169,6 @@ jobs:
       deployment: false
     permissions:
       contents: read
-      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: vars.ORBIT_OD_STUDIO_APP_ID != ''
@@ -187,6 +182,7 @@ jobs:
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_STUDIO_BUILD_TOKEN }}
           ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_STUDIO_APP_ID }}
           ORBIT_RELEASE_SOURCE_SHA: ${{ github.sha }}
+          VERIFIED_BUILD: ${{ needs.production-studio.outputs.verified }}
           ORBIT_RELEASE_BUILD_ID: ${{ needs.production-studio.outputs.build_id }}
           DIGEST: ${{ needs.production-studio.outputs.digest }}
         run: |
@@ -211,7 +207,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      attestations: write
       id-token: write
     uses: ./.github/workflows/ogsd-gateway.yml
 
@@ -220,7 +215,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      attestations: write
       id-token: write
     uses: ./.github/workflows/gateway-release.yml
     with:
@@ -254,7 +248,7 @@ jobs:
     environment: orbit-test
     permissions:
       contents: read
-      attestations: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,8 +259,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
           ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          ARCHIVED_DIGEST: ${{ needs.archive-bootstrap.outputs.archived_digest }}
           DIGEST: sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c
           ORBIT_RELEASE_SOURCE_SHA: 2274dbfe032efbcfb602c6eb1011eed13a6ee287
           ORBIT_RELEASE_BUILD_ID: nexu-io/od-platform:48018245129.1
           ORBIT_RELEASE_BUILD_URL: https://github.com/nexu-io/od-platform/actions/runs/48018245129
-        run: bash scripts/register-gateway-release.sh
+        run: bash scripts/register-gateway-release.sh bootstrap
