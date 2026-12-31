@@ -2,20 +2,25 @@ name: Production gateway host
 
 on:
   workflow_call:
+    outputs:
+      digest:
+        value: ${{ jobs.publish.outputs.digest }}
+      build_id:
+        value: ${{ jobs.publish.outputs.build_id }}
 
 permissions: {}
 
 env:
-  STUDIO_SOURCE: ${{ github.event.inputs.studio_source }}
-  LOCAL_IMAGE: ${{ github.event.inputs.studio_source && 'production-studio' || 'production-host' }}:${{ github.sha }}
+  STUDIO_SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.inputs.studio_source }}
+  LOCAL_IMAGE: ${{ (github.event_name == 'push' || github.event.inputs.studio_source) && 'production-studio' || 'production-host' }}:${{ github.sha }}
 
 jobs:
   build:
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
       ((github.event.inputs.production_host == 'true' && !github.event.inputs.studio_source) ||
-       (github.event.inputs.production_host == 'false' && github.event.inputs.studio_source == github.sha)) &&
+       (github.event.inputs.production_host == 'false' && github.event.inputs.studio_source == github.sha)))) &&
       github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -29,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the host from the dispatched commit
+      - name: Build the host from the selected commit
         id: build
         run: |
           set -euo pipefail
@@ -65,11 +70,14 @@ jobs:
 
   publish:
     needs: build
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      build_id: ${{ steps.push.outputs.build_id }}
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
       ((github.event.inputs.production_host == 'true' && !github.event.inputs.studio_source) ||
-       (github.event.inputs.production_host == 'false' && github.event.inputs.studio_source == github.sha)) &&
+       (github.event.inputs.production_host == 'false' && github.event.inputs.studio_source == github.sha)))) &&
       github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -97,7 +105,14 @@ jobs:
           RUNTIME_ID: ${{ needs.build.outputs.runtime }}
         run: |
           set -euo pipefail
-          test "$(gh api repos/nexu-io/od-platform/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          if [[ "${GITHUB_EVENT_NAME:-}" == push ]]; then
+            test "$STUDIO_SOURCE" = "$GITHUB_SHA"
+            GITHUB_OUTPUT="$RUNNER_TEMP/freshness" bash scripts/check-main-publication.sh
+            if grep -qx current=false "$RUNNER_TEMP/freshness"; then exit 0; fi
+            grep -qx current=true "$RUNNER_TEMP/freshness"
+          else
+            test "$(gh api repos/nexu-io/od-platform/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          fi
           archive="$RUNNER_TEMP/runtime/production-host.tar"
           test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$ARCHIVE_SHA"
           docker load -i "$archive"
@@ -129,13 +144,16 @@ jobs:
             bash scripts/releases/production-host-receipt.sh "$RUNNER_TEMP/shell" "$tag" "$digest" "$GITHUB_SHA" > "$RUNNER_TEMP/receipt.json"
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "build_id=nexu-io/od-platform:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.push.outputs.digest != ''
         with:
           create-storage-record: false
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
       - name: Verify the published digest and source revision
+        if: steps.push.outputs.digest != ''
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.push.outputs.digest }}
@@ -150,6 +168,7 @@ jobs:
             verify_attestation "oci://$IMAGE@$DIGEST" production-gateway "$GITHUB_SHA"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.push.outputs.digest != ''
         with:
           name: ${{ env.STUDIO_SOURCE && 'studio-receipt' || 'production-receipt' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/receipt.json

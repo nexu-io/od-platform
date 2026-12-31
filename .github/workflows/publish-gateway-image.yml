@@ -92,7 +92,7 @@ jobs:
   review-studio:
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' && inputs.studio_source && inputs.studio_source == github.sha &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.studio_source && inputs.studio_source == github.sha)) &&
       !inputs.production_host && !inputs.compose_motion && !inputs.ogsd_game_host && !inputs.test_remote_host &&
       !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test
     runs-on: ubuntu-24.04
@@ -113,7 +113,7 @@ jobs:
     needs: review-studio
     if: >-
       github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' && inputs.studio_source && inputs.studio_source == github.sha &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.studio_source && inputs.studio_source == github.sha)) &&
       !inputs.production_host && !inputs.compose_motion && !inputs.ogsd_game_host && !inputs.test_remote_host &&
       !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test
     permissions:
@@ -122,6 +122,76 @@ jobs:
       attestations: write
       id-token: write
     uses: ./.github/workflows/production-gateway.yml
+
+  smoke-studio:
+    needs: production-studio
+    if: needs.production-studio.outputs.digest != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Probe the Studio digest without credentials
+        env:
+          DIGEST: ${{ needs.production-studio.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/nexu-io/od-platform-gateway@$DIGEST"
+          docker pull "$image"
+          chain='127.0.0.1/32;172.64.0.0/13,2a06:98c0::/29'
+          site=$(jq -nc --arg proxyChain "$chain" '{origin:"https://studio-origin.open-design.ai",publicOrigin:"https://open-design.ai",$proxyChain}')
+          container=$(docker run -d --network none --cap-drop ALL \
+            -e OD_DEPLOYMENT_ENV=prod -e OD_STUDIO_SAME_SITE_ENABLED=1 \
+            -e OD_PROD_FULL_SITE=1 -e OD_PROD_GAME_MOUNT=0 -e OD_PROD_MOTION_MOUNT=0 -e OD_ACCOUNT_ROLLOUT=0 \
+            -e "OD_PROD_PROXY_CHAIN=$chain" -e "OD_STUDIO_SITE=$site" \
+            -e "OD_STUDIO_SAME_SITE_SIGNING_KEY=$(openssl rand -hex 32)" "$image")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker exec -i "$container" node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { setTimeout } from "node:timers/promises";
+          const get = path => fetch("http://127.0.0.1:8787" + path, { redirect: "error" });
+          for (let i = 0; i < 30; i++) {
+            if (await get("/readyz").then(r => r.ok, () => false)) break;
+            await setTimeout(1000);
+          }
+          for (const path of ["/healthz", "/readyz"]) {
+            const response = await get(path);
+            assert.equal(response.status, 200);
+            assert.equal((await response.json()).ok, true);
+          }
+          JS
+
+  register-studio:
+    needs: [production-studio, smoke-studio]
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
+      needs.production-studio.outputs.digest != '' && needs.production-studio.outputs.build_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: orbit-test
+      deployment: false
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.ORBIT_OD_STUDIO_APP_ID != ''
+        with:
+          persist-credentials: false
+      - name: Register the smoke-tested Studio release
+        if: vars.ORBIT_OD_STUDIO_APP_ID != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_STUDIO_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_STUDIO_BUILD_TOKEN }}
+          ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_STUDIO_APP_ID }}
+          ORBIT_RELEASE_SOURCE_SHA: ${{ github.sha }}
+          ORBIT_RELEASE_BUILD_ID: ${{ needs.production-studio.outputs.build_id }}
+          DIGEST: ${{ needs.production-studio.outputs.digest }}
+        run: |
+          : "${ORBIT_BUILD_TOKEN:?Configure ORBIT_OD_STUDIO_BUILD_TOKEN in orbit-test}"
+          bash scripts/register-gateway-release.sh studio
 
   reject-mixed-ogsd:
     if: >-

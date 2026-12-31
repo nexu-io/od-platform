@@ -210,3 +210,109 @@ it.each([true, false])(
     expect(existsSync(join(temp.path, "output"))).toBe(matches);
   },
 );
+
+it("selects independent reviewed Studio and composed releases on main push", () => {
+  const { jobs, on } = parse(caller);
+  expect(on.push.branches).toEqual(["main"]);
+  for (const job of [jobs.release, jobs["review-studio"]]) {
+    expect(job.needs).toBeUndefined();
+    expect(job.if).toContain("github.ref == 'refs/heads/main' && (github.event_name == 'push' ||");
+  }
+  const { env, jobs: production } = parse(workflow);
+  expect(env.STUDIO_SOURCE).toBe(
+    "${{ github.event_name == 'push' && github.sha || github.event.inputs.studio_source }}",
+  );
+  expect(env.LOCAL_IMAGE).toContain(
+    "(github.event_name == 'push' || github.event.inputs.studio_source) && 'production-studio'",
+  );
+  for (const job of [production.build, production.publish]) {
+    expect(job.if).toContain("github.ref == 'refs/heads/main' && (github.event_name == 'push' ||");
+    expect(job.if).toContain("github.workflow_ref == '" + workflowRef + "'");
+  }
+  expect(jobs["reject-mixed-studio"].if).toContain("github.ref != 'refs/heads/main'");
+});
+
+it("skips superseded Studio pushes without admitting a stale manual dispatch", () => {
+  using temp = tempDirectory("od-studio-stale-");
+  const output = join(temp.path, "output");
+  const steps = parse(workflow).jobs.publish.steps;
+  const i = steps.findIndex((step: { id?: string }) => step.id === "push");
+  const run = (event: string) =>
+    invoke(
+      `gh() { if [[ "$2" == */compare/* ]]; then echo ahead; else echo ${"b".repeat(40)}; fi; }
+     export -f gh
+     docker() { touch "$RUNNER_TEMP/docker"; return 1; }
+    ` + steps[i].run,
+      [],
+      {
+        GITHUB_EVENT_NAME: event,
+        GITHUB_REPOSITORY: "nexu-io/od-platform",
+        GITHUB_STEP_SUMMARY: join(temp.path, "summary"),
+        GITHUB_OUTPUT: output,
+        RUNNER_TEMP: temp.path,
+      },
+    );
+  const push = run("push");
+  expect(push.status).toBe(0);
+  expect(push.stdout).toContain("superseded by");
+  expect(run("workflow_dispatch").status).toBe(1);
+  expect(existsSync(output)).toBe(false);
+  expect(existsSync(join(temp.path, "docker"))).toBe(false);
+  for (const step of steps.slice(i + 1)) expect(step.if).toBe("steps.push.outputs.digest != ''");
+});
+
+it("requires provenance for the triggering event and original attempt", () => {
+  using temp = tempDirectory("od-studio-provenance-");
+  const proof = join(temp.path, "proof");
+  const predicate = {
+    runDetails: {
+      metadata: {
+        invocationId: "https://github.com/nexu-io/od-platform/actions/runs/42/attempts/2",
+      },
+    },
+    buildDefinition: {
+      externalParameters: { workflow: { path: ".github/workflows/publish-gateway-image.yml" } },
+      internalParameters: { github: { event_name: "push", repository_id: "1482228800" } },
+    },
+  };
+  writeFileSync(proof, JSON.stringify([{ verificationResult: { statement: { predicate } } }]));
+  const check = (event: string, attempt = "2") =>
+    invoke(
+      'source scripts/lib/verify-attestation.sh; verify_gateway_run "$1" 42 "$2"',
+      [proof, attempt],
+      { GITHUB_EVENT_NAME: event },
+    );
+  expect(check("push").status).toBe(0);
+  expect(check("workflow_dispatch").status).not.toBe(0);
+  expect(check("push", "3").status).not.toBe(0);
+});
+
+it("gates Studio registration on a credential-free smoke and the environment app ID", () => {
+  const { jobs } = parse(caller);
+  const smoke = jobs["smoke-studio"];
+  expect(smoke.needs).toBe("production-studio");
+  expect(smoke.if).toBe("needs.production-studio.outputs.digest != ''");
+  expect(smoke.permissions).toEqual({});
+  expect(smoke.steps[0].env).toEqual({ DIGEST: "${{ needs.production-studio.outputs.digest }}" });
+  expect(smoke.steps[0].run).toContain("docker run -d --network none --cap-drop ALL");
+  const job = jobs["register-studio"];
+  expect(job.needs).toEqual(["production-studio", "smoke-studio"]);
+  expect(job.environment).toEqual({ name: "orbit-test", deployment: false });
+  for (const step of job.steps) expect(step.if).toBe("vars.ORBIT_OD_STUDIO_APP_ID != ''");
+  const register = job.steps.at(-1);
+  expect(register.env).toMatchObject({
+    DIGEST: smoke.steps[0].env.DIGEST,
+    ORBIT_APP_ID: "${{ vars.ORBIT_OD_STUDIO_APP_ID }}",
+    ORBIT_IDEMPOTENCY_SCOPE: "${{ vars.ORBIT_OD_STUDIO_APP_ID }}",
+    ORBIT_RELEASE_SOURCE_SHA: "${{ github.sha }}",
+    ORBIT_RELEASE_BUILD_ID: "${{ needs.production-studio.outputs.build_id }}",
+    ORBIT_BUILD_TOKEN: "${{ secrets.ORBIT_OD_STUDIO_BUILD_TOKEN }}",
+  });
+  expect(register.run).toContain("bash scripts/register-gateway-release.sh studio");
+  const missing = invoke(register.run, [], { ORBIT_BUILD_TOKEN: "" });
+  expect(missing.status).not.toBe(0);
+  expect(missing.stderr).toContain("ORBIT_OD_STUDIO_BUILD_TOKEN");
+  expect(
+    JSON.stringify(job) + readFileSync("scripts/register-gateway-release.sh", "utf8"),
+  ).not.toMatch(/publications|\/deploy|autoDeploy/);
+});

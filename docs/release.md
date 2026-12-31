@@ -147,6 +147,22 @@ The gateway returns `404` with `Cache-Control: no-store` for public source map r
 Future symbol generation must stage maps separately, outside these public trees, before
 inventory or artifact packing. The public asset archive is not a symbol store.
 
+## Studio gateway releases
+
+Each reviewed merge to `main` builds the dedicated Studio image alongside the
+ordinary gateway. Each path can succeed independently. A newer main commit
+supersedes an older Studio push before publication. A manual
+[`studio_source` dispatch](production-app-delivery.md#build-the-dedicated-production-studio-gateway)
+still requires the exact current main SHA with all switches off and fails if stale.
+
+After provenance verification and a credential-free smoke test, both paths
+for Studio register only a release when `ORBIT_OD_STUDIO_APP_ID` is set at
+repository or `orbit-test` environment scope. The registration step requires
+the `orbit-test` secret `ORBIT_OD_STUDIO_BUILD_TOKEN`. Retry a failed registration
+job to preserve the original build identity. Deployment is manual and separately
+approved. No Studio auto-deploy settings change. Unset the app ID everywhere to
+stop registration and revert the automatic Studio build PR to stop push builds.
+
 ## Registering gateway image releases
 
 The gateway workflow builds and smokes composed images on `main`. Registration
@@ -295,7 +311,7 @@ through registration. It retains queued runs, rather than using GitHub's
 single-pending replacement: [queue order is not guaranteed](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency),
 so an older event or rerun could evict the latest pending commit.
 
-A main push checks the live main ref before composing or building anything.
+The ordinary gateway path checks the live main ref before composing or building anything.
 Superseded runs do only this lightweight check and report the observed successor
 SHA only after confirming it is a descendant; an unavailable or inconsistent
 ref/compare result fails closed. No build, symbol upload, archive, smoke or

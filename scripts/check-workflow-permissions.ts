@@ -50,6 +50,7 @@ const reads = new Map<string, string[]>([
   ["pr-preview-revoke.yml/revoke", ["pull-requests"]],
   ["revoke-preview-record.yml/revoke", ["pull-requests"]],
   ["publish-gateway-image.yml/register-bootstrap", ["attestations"]],
+  ["publish-gateway-image.yml/register-studio", ["attestations"]],
   ["gateway-release.yml/register", ["attestations"]],
   ["gateway-release.yml/register-fixed-test", ["attestations"]],
 ]);
@@ -61,6 +62,7 @@ const environments = new Map<string, string | { name: "orbit-test"; deployment: 
   ["gateway-release.yml/register", "orbit-test"],
   ["gateway-release.yml/register-fixed-test", { name: "orbit-test", deployment: false }],
   ["publish-gateway-image.yml/register-bootstrap", "orbit-test"],
+  ["publish-gateway-image.yml/register-studio", { name: "orbit-test", deployment: false }],
   ["publish-staging-release.yml/publish", "od-staging-publish"],
   ["publish-design-test-artifacts.yml/publish", "orbit-test-design"],
 ]);
@@ -117,6 +119,7 @@ const secretNames = new Map([
   ["publish-design-test.yml/publish", [design]],
   ["publish-gateway-image.yml/release", [...sentry, temporary, fixed]],
   ["publish-gateway-image.yml/register-bootstrap", [fixed]],
+  ["publish-gateway-image.yml/register-studio", ["ORBIT_OD_STUDIO_BUILD_TOKEN"]],
   ["publish-staging-release.yml/publish", ["GITHUB_TOKEN", "ORBIT_OD_STAGING_GATEWAY_BUILD_TOKEN"]],
 ]);
 
