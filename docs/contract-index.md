@@ -80,22 +80,23 @@ is checked by the approved publish job.
 
 ### Consumer lookup
 
-Obtain the full producer commit from npm provenance and `dist.integrity` from the package's
-registry metadata or lockfile. Fetch tags and identify the tags pointing to the commit. A commit
-can have both a shared package and a dev-runtime release tag.
+Obtain the exact version from the package's registry metadata or lockfile and set
+`integrity` to the tarball's SHA-512 integrity value (`dist.integrity` on npm).
+Set `tag` to `v<version>` for contracts and shell-sdk or `dev-runtime-v<version>` for dev-runtime.
+In the platform checkout, resolve the release tag to the full producer commit.
 
 ```sh
 git fetch --tags
-git tag --points-at "$commit"
+commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
 mkdir -p /tmp/od-contract-lookup
 gh release download "$tag" --repo nexu-io/od-platform --pattern contract-index.json \
   --output "/tmp/od-contract-lookup/$tag.json"
 node scripts/contract-release.ts lookup "$commit" "$integrity" /tmp/od-contract-lookup/*.json
 ```
 
-Download the index for each relevant tag. Lookup fails unless exactly one index matches both
-commit and integrity. The release index embeds the producer graph and the manifest digest;
-its own SHA-256 is the digest interface for the future release snapshot (T2-01).
+Lookup fails unless exactly one index matches both commit and integrity. The release index
+embeds the producer graph and the manifest digest. Its own SHA-256 is the digest interface
+for the future release snapshot (T2-01).
 Historical releases before T2-03 do not have these assets.
 
 ### Test candidate receipt (internal v1)
@@ -181,8 +182,8 @@ all matrix cases to pass, and the verifier must check the approved matrix is com
 
 Producer refs are mutually exclusive and scoped to nexu-io/od-platform. For candidates,
 verify distinct immutable pack and receipt artifact IDs/digests and the receipt bytes.
-For published packages, check the approved release archive and npm exact-version
-metadata/provenance; `npmPublishedAt` is registry time[version], not tag or GitHub Release time.
+For published packages, check the approved release archive against the exact version's npm
+metadata and tarball integrity. Use registry time[version] for `npmPublishedAt`.
 A failed/indeterminate verdict or missing/unchecked producer identity cannot establish
 Test acceptance. Shape validation is not approval or trusted evidence verification.
 

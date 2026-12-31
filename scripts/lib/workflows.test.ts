@@ -30,6 +30,14 @@ describe("ci.yml", () => {
   });
 });
 
+it.each(["contracts", "create-app", "dev-runtime", "shell-sdk"])(
+  "configures %s for public npm publication without provenance",
+  (pkg) => {
+    const manifest = JSON.parse(readFileSync(join("packages", pkg, "package.json"), "utf8"));
+    expect(manifest.publishConfig).toMatchObject({ access: "public", provenance: false });
+  },
+);
+
 describe.each(["release.yml", "release-dev-runtime.yml"])("%s", (workflow) => {
   const release = readFileSync(join(WORKFLOWS, workflow), "utf8");
 
@@ -51,6 +59,7 @@ describe.each(["release.yml", "release-dev-runtime.yml"])("%s", (workflow) => {
     expect(verify).toContain("node scripts/contract-release.ts index");
     expect(publish).toContain("sha512-");
     expect(publish).toContain("contract-index.json");
+    expect(publish).toMatch(/npm publish .* --provenance=false\b/);
   });
 });
 

@@ -175,7 +175,7 @@ jobs:
           manifest=$(tar -xzOf "$tarball" package/package.json)
           name=$(jq -er .name <<< "$manifest")
           dist_tag=$(jq -er .publishConfig.tag <<< "$manifest")
-          if ! npm publish "$tarball" --tag="$dist_tag" --access public --provenance --ignore-scripts; then
+          if ! npm publish "$tarball" --tag="$dist_tag" --access public --provenance=false --ignore-scripts; then
             integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
             if ! remote_integrity=$(npm view "$name@$dist_tag" dist.integrity --prefer-online) ||
               [[ "$remote_integrity" != "$integrity" ]]; then

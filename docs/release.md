@@ -1,6 +1,12 @@
 # Releasing packages and the gateway image
 
-Release admission also requires [verified artifact provenance](artifact-provenance.md).
+Gateway releases require [verified artifact provenance](artifact-provenance.md).
+
+The four public npm packages (`contracts`, `shell-sdk`, `dev-runtime` and `create-app`)
+set `publishConfig.provenance` to `false`. Pass `--provenance=false` on every publish
+command, as both release workflows do. With [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/#automatic-provenance-generation),
+npm 11.21.3 can enable provenance automatically even when the manifest disables it.
+CI still authenticates with OIDC. New versions no longer show a provenance badge on npm.
 
 The first release of `@opendesignai/contracts` and `@opendesignai/shell-sdk` is
 `0.1.0-alpha.0` on npm's `alpha` dist-tag. npm needs both packages to exist before
@@ -26,8 +32,7 @@ the owner can configure trusted publishing for them.
    on the contracts version being released.
 3. Sign in to the public npm registry with an account authorised to publish under
    `@opendesignai`. Publish the contracts tarball first so the SDK's dependency is available.
-   Manual publishing uses npm's interactive authentication. Disable provenance explicitly for
-   this local publish because provenance requires a supported CI environment.
+   Manual publishing uses npm's interactive authentication.
 
    ```sh
    npm login --registry=https://registry.npmjs.org/
@@ -55,8 +60,8 @@ the intended channel. Once the version change is on `main`, a release owner push
 matching `v<version>` tag. The [release workflow](../.github/workflows/release.yml) checks
 the tag and the commit, runs `pnpm check` and packs both tarballs. Review the versions,
 dist-tags and checks in the verify job before approving the publish job in the `npm`
-environment. The publish job checks both hashes before using npm trusted publishing with
-provenance. The [contract index](contract-index.md#package-release-index-t2-03) binds
+environment. The publish job checks both hashes before using npm trusted publishing.
+The [contract index](contract-index.md#package-release-index-t2-03) binds
 the verified tarballs to the release commit and is archived on the tag release before publication.
 
 If the publish job stops after publishing one package, rerun the failed job to reuse the
@@ -98,8 +103,7 @@ exists on npm and can be configured for trusted publishing.
    ```
 
 3. Sign in to the public npm registry with an account authorised to publish under
-   `@opendesignai`. The manual publish uses npm's interactive authentication. Provenance
-   requires a supported CI environment.
+   `@opendesignai`. The manual publish uses npm's interactive authentication.
 
    ```sh
    npm login --registry=https://registry.npmjs.org/
@@ -130,7 +134,7 @@ git push origin "refs/tags/$tag"
 ```
 
 Review the verify job before approving the publish job in the `npm` environment. The job
-checks the tarball hash and publishes with provenance, after archiving the
+checks the tarball hash and uses npm trusted publishing after archiving the
 [contract index](contract-index.md#package-release-index-t2-03) on the tag release. If a publish attempt fails, rerun
 the failed job to reuse the verified artifact. The job accepts an existing release when the
 intended dist-tag points to a tarball with identical integrity.
