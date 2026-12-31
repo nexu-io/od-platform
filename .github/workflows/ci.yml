@@ -20,6 +20,7 @@ jobs:
   harness-gates:
     uses: nexu-io/od-harness/.github/workflows/gates.yml@b913d40184358a3c77c0995d5bcbcdeaaf6e89f1 # v0.7.0-alpha.4
     with:
+      runs-on: ${{ github.event.repository.private == true && 'od-platform-checks' || 'ubuntu-latest' }}
       timings: true
       masking: true
       use-verify: true
@@ -67,7 +68,7 @@ jobs:
           printf '~~~text\n%s\n~~~\n\n' "${hints:-No test or CI history findings.}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   browser-dev:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private == true && 'od-platform-checks' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,7 +99,7 @@ jobs:
           retention-days: 7
 
   browser-preview:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private == true && 'od-platform-checks' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,7 +165,7 @@ jobs:
         run: docker build --tag od-platform-gateway:ci .
 
   release-consistency:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private == true && 'od-platform-checks' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,7 +190,7 @@ jobs:
           retention-days: 7
 
   compose-motion:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private == true && 'od-platform-checks' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

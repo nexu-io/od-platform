@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { checkWorkflows } from "./check-workflow-permissions.ts";
@@ -230,4 +230,61 @@ it("permits only the read-only CI observation call to the PR compatibility matri
   const workflow_call = { inputs: { observe: { type: "boolean", default: true } } };
   expect(testCall({}, {}, { ...on, workflow_call })).not.toEqual([]);
   expect(testCall({}, {}, { ...on, pull_request_target: null })).not.toEqual([]);
+});
+
+const selector =
+  "${{ github.event.repository.private == true && 'od-platform-checks' || 'ubuntu-24.04' }}";
+const harnessSelector = selector.replace("ubuntu-24.04", "ubuntu-latest");
+
+it("checks every workflow and preserves each selected job's public runner", () => {
+  const directory = ".github/workflows/";
+  const files = new Map(
+    readdirSync(directory)
+      .filter((name) => /\.ya?ml$/i.test(name))
+      .map((name) => [name, readFileSync(directory + name, "utf8")] as const),
+  );
+  expect(checkWorkflows(files)).toEqual([]);
+  const ci = parse(files.get("ci.yml")!).jobs;
+  expect(ci["harness-gates"].with["runs-on"]).toBe(harnessSelector);
+  for (const name of ["browser-dev", "browser-preview", "compose-motion", "release-consistency"])
+    expect(ci[name]["runs-on"]).toBe(selector);
+  expect(parse(files.get("compat-matrix.yml")!).jobs.smoke["runs-on"]).toBe(selector);
+});
+
+it("restricts both direct and reusable runner selection to the reviewed private condition", () => {
+  const harness = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs["harness-gates"];
+  for (const runner of [
+    "od-platform-checks",
+    ["self-hosted", "od-platform-checks"],
+    { labels: "od-platform-checks" },
+    "${{ matrix.runner }}",
+    selector.replace("== true", "!= true"),
+  ]) {
+    const direct = { steps, "runs-on": runner };
+    const call = { ...harness, with: { ...harness.with, "runs-on": runner } };
+    expect(check({}, { jobs: { "browser-dev": direct } })).not.toEqual([]);
+    expect(check({}, { jobs: { "harness-gates": call } })).not.toEqual([]);
+  }
+  expect(check({ "runs-on": selector })).not.toEqual([]);
+  expect(check({ "Runs-On": "od-platform-checks" })).not.toEqual([]);
+  const inputs = { ...harness.with, "RUNS-ON": "od-platform-checks" };
+  expect(check({}, { jobs: { "harness-gates": { ...harness, with: inputs } } })).not.toEqual([]);
+});
+
+it("keeps privileged jobs hosted even when their grants are approved", () => {
+  const jobs = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs;
+  const attest = { ...jobs["attest-motion"], "runs-on": selector };
+  expect(check({}, { jobs: { "attest-motion": attest } })).not.toEqual([]);
+  const browser = { steps, "runs-on": selector };
+  for (const change of [
+    { permissions: { "id-token": "write" } },
+    { permissions: { contents: "write" } },
+    { secrets: "inherit" },
+    { env: { NAME: "${{ secrets.EXAMPLE }}" } },
+    { environment: "prod" },
+  ]) {
+    for (const name of ["browser-dev", "harness-gates"])
+      expect(check({}, { jobs: { [name]: { ...jobs[name], ...change } } })).not.toEqual([]);
+    expect(check({}, { jobs: { "browser-dev": browser }, ...change })).not.toEqual([]);
+  }
 });

@@ -32,7 +32,7 @@ jobs:
   smoke:
     continue-on-error: ${{ inputs.observe == true }}
     name: ${{ matrix.scenario }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private == true && 'od-platform-checks' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false

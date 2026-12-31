@@ -134,6 +134,7 @@ function policyKeys(value: Mapping) {
     "on",
     "jobs",
     "permissions",
+    "runs-on",
     "steps",
     "secrets",
     "uses",
@@ -268,6 +269,38 @@ function privilegedInputs(id: string, job: Mapping) {
   return !/\bsecrets\b/i.test(remainder);
 }
 
+const selectableChecks = new Set([
+  "ci.yml/browser-dev",
+  "ci.yml/browser-preview",
+  "ci.yml/compose-motion",
+  "ci.yml/release-consistency",
+  "compat-matrix.yml/smoke",
+]);
+
+function checkRunner(id: string, job: Mapping, grants: unknown) {
+  const inputs = mapping(job.with ?? {});
+  policyKeys(inputs);
+  const reusable = Object.hasOwn(job, "uses");
+  if (Object.hasOwn(reusable ? job : inputs, "runs-on")) return "misplaced runner";
+  const runner = (reusable ? inputs : job)["runs-on"];
+  if (runner === undefined || runner === "ubuntu-24.04" || runner === "ubuntu-latest") return;
+  if (reusable ? id !== "ci.yml/harness-gates" : !selectableChecks.has(id))
+    return "unreviewed runner";
+  const hosted = reusable ? "ubuntu-latest" : "ubuntu-24.04";
+  if (
+    runner !==
+    `\${{ github.event.repository.private == true && 'od-platform-checks' || '${hosted}' }}`
+  )
+    return "unreviewed runner condition";
+  if (
+    !permissions(grants, "") ||
+    job.environment !== undefined ||
+    job.secrets !== undefined ||
+    !privilegedInputs("", job)
+  )
+    return "privileged check runner";
+}
+
 function checkJob(id: string, job: Mapping, events: string[], workflows: Map<string, Mapping>) {
   policyKeys(job);
   const pr = events.some((name) => ["pull_request", "merge_group"].includes(name));
@@ -276,6 +309,8 @@ function checkJob(id: string, job: Mapping, events: string[], workflows: Map<str
     return "unreviewed job condition";
   const untrusted = pr && id !== "ci.yml/attest-motion";
   const grants = Object.hasOwn(job, "permissions") ? job.permissions : {};
+  const runnerFinding = checkRunner(id, job, grants);
+  if (runnerFinding) return runnerFinding;
   if (!permissions(grants, id)) return "unexpected job permission";
   if (typeof job.secrets === "string") return "inherited secrets";
   if (!isDeepStrictEqual(job.environment, environments.get(id))) return "unexpected environment";
@@ -323,6 +358,7 @@ export function checkWorkflows(files: Map<string, string>) {
   for (const [name, workflow] of workflows) {
     try {
       policyKeys(workflow);
+      if (Object.hasOwn(workflow, "environment")) errors.push(name + ": workflow environment");
       if (!permissions(workflow.permissions, ""))
         errors.push(name + ": unexpected default permissions");
       const events = eventNames(workflow.on);
