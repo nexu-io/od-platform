@@ -394,7 +394,7 @@ jobs:
 
   consumer-smoke:
     needs: consumer-compat
-    if: ${{ !cancelled() && needs.consumer-compat.outputs.scope != 'minimal' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.consumer-compat.outputs.scope != 'minimal' }}
     uses: ./.github/workflows/compat-matrix.yml
     with:
       observe: true

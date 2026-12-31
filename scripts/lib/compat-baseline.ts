@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { parse } from "yaml";
 import { isRecord } from "../../registry/motion-delivery.ts";
 
 function requirePolicy(ok: unknown, label: string): asserts ok {
@@ -10,6 +11,22 @@ function object(value: unknown) {
 }
 function commit(value: unknown) {
   return typeof value === "string" && /^[a-f0-9]{40}$/.test(value) && !/^0+$/.test(value);
+}
+function scopeSteps(job: Record<string, unknown>) {
+  requirePolicy(Array.isArray(job.steps), "scope steps");
+  const steps = job.steps.map(object);
+  const required = steps.filter((step) => !("if" in step) && !("continue-on-error" in step));
+  requirePolicy(
+    required.some(
+      (step) =>
+        typeof step.uses === "string" &&
+        /^actions\/checkout@[0-9a-f]{40}$/.test(step.uses) &&
+        object(step.with)["fetch-depth"] === 0 &&
+        object(step.with)["persist-credentials"] === false,
+    ),
+    "history",
+  );
+  return required;
 }
 export function checkCompatibility(
   ciInput: unknown,
@@ -36,19 +53,7 @@ export function checkCompatibility(
       object(observer.outputs).scope === "${{ steps.plan.outputs.scope }}",
     "observer",
   );
-  requirePolicy(Array.isArray(observer.steps), "observer steps");
-  const steps = observer.steps.map(object);
-  const required = steps.filter((step) => !("if" in step) && !("continue-on-error" in step));
-  requirePolicy(
-    required.some(
-      (step) =>
-        typeof step.uses === "string" &&
-        /^actions\/checkout@[0-9a-f]{40}$/.test(step.uses) &&
-        object(step.with)["fetch-depth"] === 0 &&
-        object(step.with)["persist-credentials"] === false,
-    ),
-    "history",
-  );
+  const required = scopeSteps(observer);
   for (const command of [
     "bash scripts/compat-scope.sh",
     "pnpm install --frozen-lockfile",
@@ -64,43 +69,55 @@ export function checkCompatibility(
     );
   requirePolicy(
     smoke.needs === "consumer-compat" &&
-      smoke.if === "${{ !cancelled() && needs.consumer-compat.outputs.scope != 'minimal' }}" &&
+      smoke.if ===
+        "${{ !cancelled() && github.event_name != 'pull_request' && needs.consumer-compat.outputs.scope != 'minimal' }}" &&
       smoke.uses === "./.github/workflows/compat-matrix.yml" &&
       object(smoke.with).observe === true,
     "full scope",
   );
   const legacy = object(legacyInput);
   const events = object(legacy.on);
-  const pull = object(events.pull_request);
-  const filters = pull.paths;
   const observe = object(object(object(events.workflow_call).inputs).observe);
   requirePolicy(
-    Object.keys(pull).length === 1 &&
+    events.pull_request === null &&
       observe.type === "boolean" &&
       observe.default === false &&
-      events.workflow_dispatch === null &&
-      Array.isArray(filters) &&
-      !filters.some((filter) => typeof filter !== "string" || filter.startsWith("!")) &&
-      [
-        "apps/gateway/**",
-        "apps/shell/**",
-        "registry/**",
-        "scripts/releases/**",
-        "compose/**",
-        "packages/contracts/**",
-        "packages/shell-sdk/**",
-        "scripts/compose-motion*",
-        "scripts/fetch-motion-ci.sh",
-        "e2e/motion-smoke/**",
-        ".github/workflows/compat-matrix.yml",
-      ].every((filter) => filters.includes(filter)),
-    "legacy triggers",
+      events.workflow_dispatch === null,
+    "matrix triggers",
   );
-  const job = object(object(legacy.jobs).smoke);
+  const matrixJobs = object(legacy.jobs);
+  const planner = object(matrixJobs["pr-scope"]);
+  const filters = [
+    "apps/shell/**",
+    "apps/gateway/**",
+    "registry/**",
+    "scripts/releases/**",
+    "packages/contracts/**",
+    "packages/shell-sdk/**",
+    "compose/**",
+    "scripts/compose-motion*",
+    "scripts/fetch-motion-ci.sh",
+    "e2e/motion-smoke/**",
+    ".github/workflows/compat-matrix.yml",
+  ];
+  const plan = scopeSteps(planner).find((step) => step.id === "plan");
+  const patterns = object(plan?.env).BLOCKING_PATHS;
+  requirePolicy(
+    planner.if === "github.event_name == 'pull_request'" &&
+      !("needs" in planner) &&
+      object(planner.outputs).scope === "${{ steps.plan.outputs.scope }}" &&
+      plan?.run === "bash scripts/compat-scope.sh" &&
+      typeof patterns === "string" &&
+      isDeepStrictEqual(parse(patterns), filters),
+    "blocking PR paths",
+  );
+  const job = object(matrixJobs.smoke);
   const matrix = object(object(job.strategy).matrix);
   requirePolicy(
-    !("if" in job) &&
-      job["continue-on-error"] === "${{ inputs.observe == true }}" &&
+    job.needs === "pr-scope" &&
+      job.if === "${{ !cancelled() && needs.pr-scope.outputs.scope != 'minimal' }}" &&
+      job["continue-on-error"] ===
+        "${{ inputs.observe == true || needs.pr-scope.outputs.scope == 'full' }}" &&
       object(job.strategy)["fail-fast"] === false &&
       isDeepStrictEqual(matrix, {
         include: [

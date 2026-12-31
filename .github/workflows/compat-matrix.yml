@@ -2,18 +2,6 @@ name: Motion compatibility
 
 on:
   pull_request:
-    paths:
-      - "apps/shell/**"
-      - "apps/gateway/**"
-      - "registry/**"
-      - "scripts/releases/**"
-      - "packages/contracts/**"
-      - "packages/shell-sdk/**"
-      - "compose/**"
-      - "scripts/compose-motion*"
-      - "scripts/fetch-motion-ci.sh"
-      - "e2e/motion-smoke/**"
-      - ".github/workflows/compat-matrix.yml"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -29,8 +17,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  pr-scope:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify blocking paths and offline scope
+        id: plan
+        env:
+          BLOCKING_PATHS: |
+            - "apps/shell/**"
+            - "apps/gateway/**"
+            - "registry/**"
+            - "scripts/releases/**"
+            - "packages/contracts/**"
+            - "packages/shell-sdk/**"
+            - "compose/**"
+            - "scripts/compose-motion*"
+            - "scripts/fetch-motion-ci.sh"
+            - "e2e/motion-smoke/**"
+            - ".github/workflows/compat-matrix.yml"
+        run: bash scripts/compat-scope.sh
+
   smoke:
-    continue-on-error: ${{ inputs.observe == true }}
+    needs: pr-scope
+    if: ${{ !cancelled() && needs.pr-scope.outputs.scope != 'minimal' }}
+    continue-on-error: ${{ inputs.observe == true || needs.pr-scope.outputs.scope == 'full' }}
     name: ${{ matrix.scenario }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -131,7 +149,7 @@ jobs:
       - name: Run Motion smoke
         run: OD_SMOKE_IMAGE=od-platform-gateway:compat pnpm e2e:motion
       - name: Record scenario observation
-        if: always() && inputs.observe
+        if: always() && (inputs.observe || needs.pr-scope.outputs.scope == 'full')
         env:
           RESULT: ${{ job.status }}
           SCENARIO: ${{ matrix.scenario }}
